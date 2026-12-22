@@ -22,6 +22,12 @@ if (-not $Origen) { $Origen = "https://github.com/$Repo.git" }
 if (git remote) { Orden { git remote set-url origin $Origen } } else { Orden { git remote add origin $Origen } }
 Orden { git add -A }
 git diff --cached --quiet; if ($LASTEXITCODE) { Orden { git commit -q -m "Version $v" } }
+# Si GitHub creo un README inicial, se une a la historia y manda lo de aqui.
+if (git ls-remote --heads origin main) {
+  Orden { git fetch -q origin main }
+  git merge-base --is-ancestor origin/main HEAD
+  if ($LASTEXITCODE) { Orden { git merge -q --allow-unrelated-histories -X ours -m "Une el repositorio de GitHub" origin/main } }
+}
 Orden { git push -u origin main }
 Write-Host "`nCodigo subido. Falta la version descargable: arrastra $zip a la pagina y pulsa Publish release."
 if (-not $SinAbrir) {

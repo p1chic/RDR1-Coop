@@ -13,7 +13,7 @@
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "shell32.lib")
 
-#define REPOSITORIO ""  // "usuario/nombre" en GitHub
+#define REPOSITORIO "p1chic/RDR1-Coop"  // "usuario/nombre" en GitHub
 
 struct Version {
     int a = 0, b = 0, c = 0;
