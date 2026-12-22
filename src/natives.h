@@ -109,4 +109,16 @@ constexpr uint64_t ACTOR_GET_WEAPON_AMMO = 0x43DEDFAE;  // (Actor actor, int wea
 constexpr uint64_t SWITCH_PLAYER_TO_ENUM = 0x95FBA0B0;  // (Actor actor, float value) void
 constexpr uint64_t GET_ACTOR_ENUM_VARIATION_COUNT = 0xB50E95D7;  // (int actorEnum) int
 constexpr uint64_t GET_CURRENT_ACTOR_ENUM_VARIATION = 0xB54567B9;  // (Actor actor) int
+constexpr uint64_t GET_ACTOR_GAIT_TYPE = 0xAC232F6E;  // (Any p0) int
+constexpr uint64_t IS_ACTOR_RELOADING = 0x39C518DB;  // (Actor actor) BOOL
+constexpr uint64_t IS_ACTOR_JUMPING = 0xDFF96719;  // (Actor actor) BOOL
+constexpr uint64_t IS_ACTOR_USING_LEDGE = 0xEBBE1CAC;  // (Actor actor) BOOL
+constexpr uint64_t IS_ACTOR_ON_LADDER = 0xE975BE40;  // (Actor actor) BOOL
+constexpr uint64_t IS_ACTOR_THROWING = 0x886BD8AD;  // (Actor actor) BOOL
+constexpr uint64_t IS_ACTOR_USING_COVER = 0xD39C4A9E;  // (Actor actor) BOOL
+constexpr uint64_t ACTOR_HOLSTER_WEAPON = 0xFE9903CC;  // (Any p0, Any p1) Any
+constexpr uint64_t ACTOR_DRAW_WEAPON = 0x953FB7EE;  // (Any p0, Any p1, Any p2) void
+constexpr uint64_t AUDIO_SET_CURRENT_AREA_IS_UNDER_ZOMBIE_ATTACK = 0xDC330FB9;  // (Any p0) Any
+constexpr uint64_t AUDIO_SHUT_OFF_WALLA = 0x43C5F320;  // () int
+constexpr uint64_t AUDIO_TURN_ON_WALLA = 0xF7B747CA;  // () int
 }

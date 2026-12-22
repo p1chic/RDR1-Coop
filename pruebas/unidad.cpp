@@ -1,6 +1,7 @@
 // Pruebas sin juego ni red: interpolacion, validacion, hora y enganche de la sonda.
 #include "../src/red.h"
 #include "../src/sonda.h"
+#include "../src/gestos.h"
 #include "../src/deadeye.h"
 #include "../src/personajes.h"
 #include "../src/textos.h"
@@ -9,7 +10,7 @@ static int g_mal;
 #define OK(x) ((x) ? (void)printf("ok    %s\n", #x) : (void)(printf("FALLO %s\n", #x), ++g_mal))
 int main() {
     GetTempPathW(MAX_PATH, g_log); wcscat_s(g_log, L"rdr1coop_unidad.log"); DeleteFileW(g_log);
-    Interpolador b; Muestra m; Estado e; e.modelo = 1; e.montura = e.arma = -1;
+    Interpolador b; Muestra m; Estado e{}; e.modelo = 1; e.montura = e.arma = -1;
     OK(EstadoValido(e)); OK(!b.Leer(0, m));
     // reloj remoto cerca del desborde y 10 % de perdidas
     uint32_t rem = 0xFFFFFF00u, loc = 5000; float peor = 0;
@@ -25,6 +26,9 @@ int main() {
     OK(!EnLineaDeTiro({0,0,0}, {1,0,0}, {-10,0,0})); OK(!EnLineaDeTiro({0,0,0}, {1,0,0}, {10,0,6}));
     OK(fabsf(DifAngulo(359, 1) + 2) < 0.001f);
     OK(MinutosDe((13 << 15) | (45 << 20)) == 825); OK(!HoraDistinta((23 << 15) | (59 << 20), 0)); OK(HoraDistinta(12 << 15, 13 << 15));
+    e.modelo = 1; e.nodos = MAX_NODO; e.gesto = GE_GOLPE; OK(EstadoValido(e)); e.nodos = MAX_NODO + 1; OK(!EstadoValido(e)); e.nodos = 0; e.gesto = GE_NUM; OK(!EstadoValido(e)); e.gesto = 0; e.paso = 9; OK(!EstadoValido(e)); e.paso = 0;
+    OK(MarchaDePaso(3) == 4 && MarchaDePaso(4) == 3 && MarchaDePaso(0) == 0 && Marcha(5, false) == 4 && Marcha(8, false) == 3 && Marcha(12, true) == 3 && Marcha(8, true) == 4);
+    OK(!gestos::Listo() && !gestos::Peleando(1) && !gestos::Poner(1, e));  // sin el juego delante no toca nada
     Gente g{}; g.n = 2; g.g[0].id = 1; g.g[1].id = 2; int bg = CAB_GENTE + 2 * (int)sizeof(GenteItem);
     OK(sizeof(Cabecera) + sizeof(Gente) <= 1200); OK(GenteValida(g, bg)); OK(!GenteValida(g, bg - 1)); g.n = 200; OK(!GenteValida(g, CAB_GENTE + 200 * (int)sizeof(GenteItem)));
     g.n = 2; g.g[1].pos.y = NAN; OK(!GenteValida(g, bg)); g.g[1].pos.y = 0; g.g[1].blanco = 9; OK(!GenteValida(g, bg)); OK(!GolpeValido({1, INFINITY, 0})); OK(!GolpeValido({1, -5, 0}));

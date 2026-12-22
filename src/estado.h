@@ -15,6 +15,10 @@ inline float Len(Vec3 a) { return sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); }
 
 enum : uint8_t { F_DISPARA = 1, F_AGACHADO = 2, F_MONTADO = 4, F_UNDEAD = 8, F_MUERTO = 16, F_CAIDO = 32, F_APUNTA = 64, F_TIRADO = 128 };  // F_TIRADO: por los suelos, sin control del cuerpo
 
+// Gestos que se copian. Hasta la recarga los hace el cuerpo por su cuenta; de GE_SALTO en adelante se le pone la animacion exacta.
+enum : uint8_t { GE_NADA, GE_RECARGA, GE_SALTO, GE_GOLPE, GE_LANZA, GE_COBERTURA, GE_TREPA, GE_ESCALERA, GE_NUM };
+constexpr int MAX_NODO = 16;
+
 #pragma pack(push, 1)
 struct Estado {
     uint32_t ms;  // reloj de quien lo envia
@@ -25,6 +29,8 @@ struct Estado {
     uint8_t flags;
     uint16_t vehiculo;  // carro del anfitrion en el que va sentado (0 = ninguno)
     uint8_t asiento, variante;  // variante: el atuendo del modelo
+    uint8_t gesto, paso, nodos;  // paso: 0 quieto, 1 andar, 2 trotar, 3 correr, 4 esprintar (el suyo o el de su caballo)
+    uint32_t nodo[MAX_NODO];     // la animacion del gesto (ver gestos.h)
 };
 #pragma pack(pop)
 
@@ -33,7 +39,7 @@ inline bool EstadoValido(const Estado& e) {
     const float v[] = {e.pos.x, e.pos.y, e.pos.z, e.rumbo, e.vida, e.mira.x, e.mira.y, e.mira.z};
     for (float f : v)
         if (!std::isfinite(f) || fabsf(f) > 1e5f) return false;
-    return e.modelo >= 0 && e.modelo < 2000 && e.montura >= -1 && e.montura < 2000 && e.arma >= -1 && e.arma < 200 && e.asiento < 8;
+    return e.modelo >= 0 && e.modelo < 2000 && e.montura >= -1 && e.montura < 2000 && e.arma >= -1 && e.arma < 200 && e.asiento < 8 && e.gesto < GE_NUM && e.paso < 8 && e.nodos <= MAX_NODO;
 }
 
 inline float DifAngulo(float a, float b) {
@@ -122,11 +128,13 @@ inline bool HoraDistinta(int a, int b) {
 }
 constexpr int TRANSICION_CLIMA = 10 << 26;  // 10 segundos
 
-// Marcha de TASK_GO_TO_COORD (1 = paso). Los cortes a pie estan por ajustar en el juego.
+// Marcha de TASK_GO_TO_COORD: 1 andar, 2 trotar, 3 ESPRINTAR, 4 CORRER, en ese orden (RDR.exe 0xBC9B85 y 0xBC9C15).
+// Hasta la 0.11.0 las dos ultimas estaban cambiadas. Los cortes a pie estan por ajustar en el juego.
 inline int Marcha(float v, bool montado) {
-    if (montado) return v < 2.5f ? 1 : v < 5.8f ? 2 : v < 10.5f ? 3 : 4;
-    return v < 2.2f ? 1 : v < 4.f ? 2 : v < 6.f ? 3 : 4;
+    if (montado) return v < 2.5f ? 1 : v < 5.8f ? 2 : v < 10.5f ? 4 : 3;
+    return v < 2.2f ? 1 : v < 4.f ? 2 : v < 6.f ? 4 : 3;
 }
+inline int MarchaDePaso(int paso) { return paso == 1 ? 1 : paso == 2 ? 2 : paso == 3 ? 4 : paso == 4 ? 3 : 0; }
 
 // ---- Personajes del mundo compartido ----
 constexpr int MAX_GENTE = 42;  // cabe en un solo paquete de menos de 1200 bytes

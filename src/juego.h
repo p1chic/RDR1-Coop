@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include "estado.h"
+#include "gestos.h"
 #include "natives.h"
 
 inline void (*pRegister)(HMODULE, void (*)());
@@ -165,6 +166,21 @@ inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     if (Nat(N::IS_PLAYER_WEAPON_ZOOMED, yo)) e.flags |= F_APUNTA;
     if (!Nat(N::IS_ACTOR_ALIVE, yo)) e.flags |= F_MUERTO;
     if (Nat(N::IS_DLC_ZOMBIEPACK_ACTIVE)) e.flags |= F_UNDEAD;
+    Actor anda = e.montura >= 0 ? Montura(yo) : yo;
+    e.paso = (uint8_t)std::clamp((int)Nat(N::GET_ACTOR_GAIT_TYPE, anda), 0, 4);
+    if (Nat(N::IS_ACTOR_RELOADING, yo)) e.gesto = GE_RECARGA;
+    else if (e.montura >= 0 || Nat(N::IS_ACTOR_INSIDE_VEHICLE, yo)) e.gesto = GE_NADA;
+    else if (Nat(N::IS_ACTOR_JUMPING, yo)) e.gesto = GE_SALTO;
+    else if (Nat(N::IS_ACTOR_USING_LEDGE, yo)) e.gesto = GE_TREPA;
+    else if (Nat(N::IS_ACTOR_ON_LADDER, yo)) e.gesto = GE_ESCALERA;
+    else if (Nat(N::IS_ACTOR_THROWING, yo)) e.gesto = GE_LANZA;
+    else if (gestos::Peleando(yo)) e.gesto = GE_GOLPE;
+    else if (Nat(N::IS_ACTOR_USING_COVER, yo)) e.gesto = GE_COBERTURA;
+    static Vec3 antes;
+    static uint32_t cuando;
+    float dt = (ahora - cuando) / 1000.f;
+    gestos::LeerNodo(yo, e, dt > 0.001f && dt < 1 ? Len(e.pos - antes) / dt : 0);
+    antes = e.pos, cuando = ahora;
     Vec3 ojo;
     Camara(yo, ojo, e.mira);
     return EstadoValido(e);

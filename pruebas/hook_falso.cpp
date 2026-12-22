@@ -12,6 +12,9 @@
 using Main = void (*)();
 struct A { bool vivo; int modelo, monta; float p[3], r, dest[3], v; bool enemigo, puede; int sustos; float vida = 100, max = 100; int bando = 0, atac = 0; bool inv = false; std::string nom; bool npc = false; DWORD mu = 0; int en = 0, as = 0, tira = 0; float ve = 0; };
 static int g_montados, g_vestidos, g_zombis, g_melee;
+// Gestos del jugador local, igual en todos los juegos falsos: recarga 7,7-8,5 s; salta 11-11,8; pelea 16,2-17,4 con dos golpes; arma guardada 18-19
+static int g_nodosPuestos, g_nodoMal, g_recargas, g_guarda, g_saca, g_nodosDistintos;
+static float Seg();
 static Main g_main;
 static A g_a[128];
 static int g_mundo, g_heridas, g_hechas, g_matados, g_objetivos, g_ambiente = 1, g_puestaMal; static bool g_script; static std::string g_obj; static float g_minVida = 100;
@@ -163,6 +166,16 @@ extern "C" X int PruebaMapa(PuntoFalso* o, int) {
     if (g_mundo == 2) { o[0] = {60, 305, 0, {-300, 5, 20}}; return 1; }
     return 0;
 }
+static int g_sonido = 2, g_sonidoPuesto;  // el pueblo del anfitrion (mundo 1) esta atacado; el del invitado, a salvo
+extern "C" X int PruebaSonido() { static bool y; if (!y) y = true, g_sonido = g_mundo == 1 ? 1 : 2; return g_sonido; }
+static float Seg() { return (GetTickCount() - g_t0) / 1000.f; }
+extern "C" X int PruebaGesto(int que, int actor, uint32_t* ids, int n) {
+    float s = Seg(); static uint32_t ult;
+    if (que == 0) { const uint32_t v[] = {0x11, 0x22, s > 11 && s < 11.8f ? 0x33u : s > 16.2f && s < 16.8f ? 0x44u : s > 16.8f && s < 17.4f ? 0x55u : 0x66u}; memcpy(ids, v, sizeof v); return actor == 1 && n >= 3 ? 3 : 0; }
+    if (que == 1) { if (actor < 2 || !g_a[actor].vivo || n != 3 || ids[0] != 0x11 || ids[1] != 0x22 || ids[2] < 0x33 || ids[2] > 0x55) ++g_nodoMal; else { ++g_nodosPuestos; g_nodosDistintos += ids[2] != ult; ult = ids[2]; } return 1; }
+    if (que == 2) { if (actor > 1) ++g_recargas; else ++g_nodoMal; return 1; }
+    return que == 3 && actor == 1 && s > 16.2f && s < 17.4f;
+}
 X int worldGetAllActors(int* o, int max) { int n = 0; for (int i = 1; i < NA && n < max; ++i) if (g_a[i].vivo) o[n++] = i; return n; }
 // Lo que pasa solo en el mundo falso: el jugador 2 dispara a copias y los bandidos del anfitrion a los companeros
 static void Vida(float s) {
@@ -192,7 +205,7 @@ static void Vida(float s) {
     }
 }
 extern "C" X bool FakeRegistered() { return g_main != nullptr; }
-extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d montados=%d vestidos=%d zombis=%d melee=%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, g_montados, g_vestidos, g_zombis, g_melee, Modelos().c_str()); }
+extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d montados=%d vestidos=%d zombis=%d melee=%d gestos=%d/%d mal=%d recargas=%d guarda=%d saca=%d sonido=%d/%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, g_montados, g_vestidos, g_zombis, g_melee, g_nodosPuestos, g_nodosDistintos, g_nodoMal, g_recargas, g_guarda, g_saca, g_sonido, g_sonidoPuesto, Modelos().c_str()); }
 X void scriptRegister(HMODULE, Main m) { g_main = m; }
 X void scriptWait(DWORD) {
     Sleep(8);
@@ -238,7 +251,7 @@ X uint64_t* nativeCall() {
     if (g_crash) *(volatile int*)0 = 1;
     g_ret = 0;
     A* a = g_n ? Ac(0) : nullptr;
-    static const float marcha[] = {0, 1.8f, 3.2f, 5.2f, 8.f, 9.f, 10.f};
+    static const float marcha[] = {0, 1.8f, 3.2f, 8.f, 5.2f, 0, 3.2f, 3.2f};  // 3 esprinta y 4 corre
     switch (g_hash) {
         case N::GET_PLAYER_ACTOR: g_ret = 1; break;
         case N::IS_ACTOR_VALID: g_ret = a != nullptr; break;
@@ -282,7 +295,15 @@ X uint64_t* nativeCall() {
         case N::SWITCH_PLAYER_TO_ENUM: if (g_bloqueo || (int)g_args[1] < 0) ++g_puestaMal; g_a[1].modelo = (int)g_args[0]; g_a[1].max = 40; g_a[1].vida = 40; if (FILE* f = fopen("modelos.txt", "a")) { fprintf(f, "%d:%d ", (int)g_args[0], (int)g_args[1]); fclose(f); } break;
         case N::ACTOR_GET_WEAPON_AMMO: Ret(g_mun); break;
         case N::GET_ACTOR_ENUM: g_ret = a ? a->modelo : -1; break;
-        case N::GET_WEAPON_IN_HAND: g_ret = 5; break;
+        case N::GET_WEAPON_IN_HAND: g_ret = g_args[0] == 1 && Seg() > 18 && Seg() < 19 ? -1 : 5; break;
+        case N::AUDIO_SET_CURRENT_AREA_IS_UNDER_ZOMBIE_ATTACK: g_sonido = (g_sonido & 2) | (g_args[0] != 0); ++g_sonidoPuesto; break;
+        case N::AUDIO_SHUT_OFF_WALLA: g_sonido &= 1; ++g_sonidoPuesto; break;
+        case N::AUDIO_TURN_ON_WALLA: g_sonido |= 2; ++g_sonidoPuesto; break;
+        case N::ACTOR_HOLSTER_WEAPON: if (a && g_args[0] != 1) ++g_guarda; else ++g_puestaMal; break;
+        case N::ACTOR_DRAW_WEAPON: if (a && g_args[0] != 1 && g_args[1] == 5) ++g_saca; else ++g_puestaMal; break;
+        case N::GET_ACTOR_GAIT_TYPE: g_ret = 2; break;
+        case N::IS_ACTOR_RELOADING: g_ret = g_args[0] == 1 && Seg() > 7.7f && Seg() < 8.5f; break;
+        case N::IS_ACTOR_JUMPING: g_ret = g_args[0] == 1 && Seg() > 11 && Seg() < 11.8f; break;
         case N::IS_ACTOR_CROUCHING: { DWORD s = GetTickCount() - g_t0; g_ret = s > 9500 && s < 10500; break; }
         case N::IS_ACTOR_SHOOTING: { DWORD s = GetTickCount() - g_t0; g_ret = (s > 7000 && s < 7600) || GetTickCount() - g_tira < 100; break; }
         case N::FIND_NAMED_LAYOUT: case N::CREATE_LAYOUT: case N::IS_LAYOUTREF_VALID: g_ret = 9; break;

@@ -21,6 +21,9 @@ class Companero {
     float vidaReal_ = 100, golpeT_ = 0;
     int golpes_ = 0, zombi_ = -1;
     uint32_t ataque_ = 0;
+    uint8_t gesto_ = 0;        // el que se le ha puesto a la copia
+    bool gestoVale_ = false, recarga_ = false, guardada_ = false;
+    uint32_t nodo_ = 0, sinArma_ = 0, saca_ = 0;
     uint32_t golpeEn_ = 0;
     uint32_t orden_ = 0, disparo_ = 0, espera_ = 0, tp_ = 0, amigo_ = 0;
     bool quieto_ = false, tira_ = false, caido_ = false;
@@ -79,6 +82,7 @@ public:
         if (si) Resistir();
     }
     juego::Actor Cuerpo() const { return actor_; }
+    void Unir(int suBando) { if (actor_ && juego::Valido(actor_)) Nat(N::SET_ACTOR_FACTION, actor_, suBando); }
     Vec3 Donde() const { return ult_.pos; }
     bool Caido() const { return ult_.flags & F_CAIDO; }
     const Estado* Ultimo(uint32_t ahora) const { return !buf_.Vacio() && (int32_t)(ahora - buf_.Ultimo()) < (npc_ ? 1500 : 3000) ? &ult_ : nullptr; }
@@ -156,7 +160,9 @@ public:
         muerto_ = tumbado_ = false;
         letal_ = suelo_ = lejos_ = 0;
         variante_ = zombi_ = -1;
-        agachado_ = false;
+        agachado_ = recarga_ = guardada_ = gestoVale_ = false;
+        gesto_ = 0;
+        sinArma_ = saca_ = nodo_ = 0;
         ajuste_ = apunta_ = orden_ = 0;
     }
 
@@ -192,7 +198,7 @@ public:
         if (suelo) return Tumbar();
         Vestir(m.e, ahora);
         Montura(m.e, ahora);
-        if (ahora - vestido_ > 600) Arma(m.e);  // al vestirlo el juego le vacia los bolsillos
+        if (ahora - vestido_ > 600) Arma(m.e, ahora);  // al vestirlo el juego le vacia los bolsillos
         Amistad(yo, ahora);
         if (npc_) Senyalar();
         if (enCarro && !sentado_) {
@@ -387,10 +393,47 @@ private:
         Log("companero %d: montado en %d", id_, quiere);
     }
 
-    void Arma(const Estado& e) {
+    void Arma(const Estado& e, uint32_t ahora) {
+        if (e.arma >= 0) sinArma_ = 0;
+        else if (!sinArma_) sinArma_ = ahora | 1;
+        if (npc_ || guardada_ == false) {
+            // al cambiar de arma se queda un momento sin ninguna: solo cuenta como guardada si dura
+            if (!npc_ && arma_ >= 0 && sinArma_ && ahora - sinArma_ > 350) Nat(N::ACTOR_HOLSTER_WEAPON, actor_, 0), guardada_ = true;
+        } else if (e.arma >= 0) {
+            guardada_ = false;
+            if (e.arma == arma_) Nat(N::ACTOR_DRAW_WEAPON, actor_, arma_, 0), saca_ = ahora | 1;
+        }
+        if (saca_ && ahora - saca_ > 1500) {  // si no llego a sacarla, se le pone en la mano
+            saca_ = 0;
+            if (!guardada_ && (int)Nat(N::GET_WEAPON_IN_HAND, actor_) != arma_) arma_ = -1;
+        }
         if (e.arma == arma_ || e.arma < 0) return;
         arma_ = e.arma;
         Nat(N::GIVE_WEAPON_TO_ACTOR, actor_, arma_, 999.f, 1, 1);
+    }
+
+    // Repite el gesto de su jugador. Devuelve true si el cuerpo esta ocupado con el y no hay que mandarle nada mas.
+    bool Gesto(const Estado& e, float giro, float plano) {
+        bool recarga = e.gesto == GE_RECARGA;
+        if (recarga && !recarga_) gestos::Recargar(actor_);
+        recarga_ = recarga;
+        // desde la cobertura se apunta y se dispara: eso ya lo hacen las ordenes de siempre
+        bool toca = e.gesto >= GE_SALTO && e.nodos && !(e.gesto == GE_COBERTURA && (e.flags & (F_DISPARA | F_APUNTA)));
+        if (!toca) {
+            if (gesto_) gesto_ = 0, nodo_ = orden_ = 0, quieto_ = false;
+            return false;
+        }
+        uint32_t h = gestos::Huella(e.nodo, e.nodos);
+        if (e.gesto != gesto_ || h != nodo_) {
+            if (!gesto_ && e.gesto != GE_SALTO) {  // un salto se hace en marcha; lo demas, plantado y mirando a donde toca
+                Nat(N::TASK_STAND_STILL, actor_, -1.f, 0, 0);
+                if (fabsf(giro) > 15) Nat(N::SET_ACTOR_HEADING, actor_, e.rumbo, 0);
+            }
+            gesto_ = e.gesto;
+            nodo_ = h;
+            gestoVale_ = gestos::Poner(actor_, e);
+        }
+        return gestoVale_ && e.gesto != GE_SALTO && plano < 1.2f;
     }
 
     // Lleva el cuerpo a donde esta su jugador andando de verdad: la velocidad y el rumbo se ajustan para alcanzarlo.
@@ -425,6 +468,7 @@ private:
             if (agachado_) Nat(N::TASK_OVERRIDE_SET_POSTURE, actor_, 1);
             else Nat(N::TASK_OVERRIDE_CLEAR_POSTURE, actor_);
         }
+        if (!npc_ && !montado && Gesto(m.e, giro, plano)) return;
         float l = Len(m.e.mira);
         Vec3 mira = l < 0.5f ? Vec3{} : m.e.mira * (1 / l), blanco = m.e.pos + mira * 40.f;
         Vec3 dir = blanco - p;  // la bala sale de donde esta el actor, no de donde deberia estar
@@ -445,7 +489,7 @@ private:
             orden_ = 0;
             return;
         }
-        if ((m.e.flags & F_APUNTA) && l >= 0.5f && v < 1.2f) {
+        if ((m.e.flags & F_APUNTA) && m.e.gesto != GE_RECARGA && l >= 0.5f && v < 1.2f) {
             if (ahora - apunta_ < 400) return;
             apunta_ = ahora;
             juego::ApuntarA(actor_, blanco + Vec3{0, 1.5f, 0}, 0.8f);
@@ -479,6 +523,9 @@ private:
         orden_ = ahora;
         rumboOrden_ = h;
         quieto_ = false;
-        juego::IrA(actor_, meta, Marcha(ritmo, montado));
+        int marcha = Marcha(ritmo, montado);
+        // un caballo no obedece al ritmo: lleva el paso exacto del suyo mientras no se quede atras
+        if (montado && !npc_ && fabsf(delante) < 4 && MarchaDePaso(m.e.paso)) marcha = MarchaDePaso(m.e.paso);
+        juego::IrA(actor_, meta, marcha);
     }
 };

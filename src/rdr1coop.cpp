@@ -9,6 +9,8 @@
 #include "mapa.h"
 #include "pausa.h"
 #include "deadeye.h"
+#include "sonido.h"
+#include "dano.h"
 #include "actualizar.h"
 #include "punteria.h"
 #include "disfraz.h"
@@ -16,11 +18,11 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.11.0"
+#define COOP_VERSION "0.12.0"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
-    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton, propio, actualizar, sinpausa;
+    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton, propio, actualizar, sinpausa, gestos;
     char idioma[8], repo[128];
     char ruta[MAX_PATH];
 } g_cfg;
@@ -57,6 +59,7 @@ static void LeerConfig(HMODULE self) {
     g_cfg.actualizar = i("actualizar", 1, 0, 1);
     g_cfg.sinpausa = i("menu_sin_pausa", 1, 0, 1);
     g_cfg.propio = i("cambiar_modelo", -1, -1, 1);
+    gestos::g_activo = (g_cfg.gestos = i("gestos", 1, 0, 1)) != 0;
     g_idioma = BuscarIdioma(g_cfg.idioma);
     g_cfg.nombres = i("nombres", 1, 0, 1);
     g_cfg.carros = i("carros", 1, 0, 1);
@@ -183,6 +186,7 @@ public:
         });
         if (fantasma_) MoverFantasmas(ahora);
         if (enRed_) SincronizarMundo(ahora);
+        sonido_.Anotar(ahora);
         Vec3 p = juego::Pos(yo);
         int n = 0;
         if (enRed_ && red_.Conectado()) {
@@ -258,14 +262,16 @@ private:
             }
         }
     }
+    int sonidoEnviado_ = -2;
     void SincronizarMundo(uint32_t ahora) {
         if (red_.Anfitrion()) {
-            int clima = Nat(N::GET_WEATHER);
-            if (ahora - envioMundo_ < 5000 && clima == climaEnviado_ && (int)fuego_ == fuegoEnviado_) return;
+            int clima = Nat(N::GET_WEATHER), sonido = Sonido::Leer();
+            if (ahora - envioMundo_ < 5000 && clima == climaEnviado_ && sonido == sonidoEnviado_ && (int)fuego_ == fuegoEnviado_) return;
             envioMundo_ = ahora;
             climaEnviado_ = clima;
+            sonidoEnviado_ = sonido;
             fuegoEnviado_ = fuego_;
-            red_.EnviarMundo({Nat(N::GET_TIME_OF_DAY), clima, (uint8_t)undead_, (uint8_t)fuego_});
+            red_.EnviarMundo({Nat(N::GET_TIME_OF_DAY), clima, (uint8_t)undead_, (uint8_t)fuego_, (uint8_t)sonido});
         } else if (mundoPend_ && ahora - aplicado_ >= 2000) {
             mundoPend_ = false;
             aplicado_ = ahora;

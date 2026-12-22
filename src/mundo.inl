@@ -38,7 +38,10 @@
             juego::Actor q = 0;
             float d = red_.Activo(j) ? comp_[j].Golpes(q) : 0;
             // lo que dispara otro companero llega de su propio juego: aqui no cuenta
-            if (d > 0 && !EsCompanero(q) && (!Mio(q, yo) || Fuego())) red_.EnviarHerido(j, Mio(q, yo) ? comp_[j].AJugador(d) : d);
+            // sin autor es una caida o un choque de la copia al recolocarla: el de verdad no se ha dado ese golpe
+            if (d <= 0 || q <= 0 || q == comp_[j].Cuerpo() || EsCompanero(q)) continue;
+            if (!Mio(q, yo)) red_.EnviarHerido(j, (std::min)(d * dano::Escala(yo), dano::GOLPE_MAX), false);
+            else if (Fuego()) red_.EnviarHerido(j, comp_[j].AJugador(d), true);
         }
         if (ahora - gente_t_ < 100) return;
         gente_t_ = ahora;
@@ -162,25 +165,30 @@
     }
     // ---- Fuego amigo ----
     bool fuego_ = g_cfg.fuego != 0;  // lo que quiere el anfitrion
-    int escala_ = -1;
+    int escala_ = -1, miBando_ = -1;
     bool Fuego() const { return enRed_ && red_.Conectado() && (red_.Anfitrion() ? fuego_ : mundo_.fuego != 0); }
     static bool Mio(juego::Actor a, juego::Actor yo) { return a > 0 && (a == yo || a == juego::Montura(yo)); }
     void AplicarFuego(juego::Actor yo) {
         bool si = Fuego();
         Companero::fuego = si;
-        if (escala_ == (int)si) return;
-        if (escala_ >= 0) menu_.Aviso(si ? T("Fuego amigo activado") : T("Fuego amigo desactivado"));
+        int b = Nat(N::GET_ACTOR_FACTION, yo);
+        if (escala_ == (int)si && b == miBando_) return;
+        if (b != miBando_) {  // cambiar de personaje puede cambiar de bando: los companeros van con el nuevo
+            if (miBando_ >= 0) for (auto& c : comp_) c.Unir(b);
+            miBando_ = b;
+        }
+        if (escala_ == (int)si) ;
+        else if (escala_ >= 0) menu_.Aviso(si ? T("Fuego amigo activado") : T("Fuego amigo desactivado"));
         else if (si) menu_.Aviso(T("En esta partida hay fuego amigo"));
         escala_ = si;
-        int b = Nat(N::GET_ACTOR_FACTION, yo);
         Nat(N::SET_FACTION_TO_FACTION_DAMAGE_SCALE_FACTOR, b, b, si ? 1.f : 0.f);
-        Log("fuego amigo: %d", si);
+        Log("fuego amigo: %d (bando %d)", si, b);
     }
     void AlBala(int de, int a, float d) override {
         if (!Fuego()) return;
         Log("fuego amigo: el jugador %d hiere al %d (%.0f)", de, a, d);
-        if (a == 0) AlHerido(d);
-        else red_.EnviarHerido(a, d);
+        if (a == 0) AlHerido(d, true);
+        else red_.EnviarHerido(a, d, true);
     }
     // Mas enemigos segun jugadores. Un enemigo solo (duelo, jefe) no se multiplica.
     void Multiplicar(uint32_t ahora, juego::Actor yo, Vec3 miPos, const std::vector<Vec3>& pos, int distintos, int hostiles, int clones) {
@@ -494,9 +502,12 @@
         Log("censo (modelo x cuantos): gente del juego=%d | propios: %s| copias: %s", mapa::Ambiente(), lista(mios).c_str(), lista(copias).c_str());
     }
     std::vector<std::pair<juego::Actor, uint32_t>> cadaveres_;  // copias muertas: siguen en el suelo un rato
+    Sonido sonido_;
+    int bandoAdorno_ = -1;
     void CambiarMundo(bool si) {
         if (si == conMundo_) return;
         conMundo_ = si;
+        if (!si) sonido_.Tick(false, 255);
         if (si) ambiente_ = mapa::Ambiente();
         Log("mundo compartido: %d (gente del juego: %d)", si, ambiente_);
         // al acabar se deja como lo tenia el juego: en Undead Nightmare encenderla sin mas llenaba de vecinos los pueblos
@@ -531,6 +542,11 @@
         CambiarMundo(mismo && d < (conMundo_ ? 200.f : 160.f));
         if (conMundo_ && ahora - limpieza_ > 500) {
             limpieza_ = ahora;
+            sonido_.Tick(true, mundo_.sonido);
+            if (int b = Nat(N::GET_ACTOR_FACTION, yo); b != bandoAdorno_) {  // las balas de adorno tienen que serlo para el bando de ahora
+                for (int x : bandos_) Nat(N::SET_FACTION_TO_FACTION_DAMAGE_SCALE_FACTOR, x, bandoAdorno_, 1.f), Nat(N::SET_FACTION_TO_FACTION_DAMAGE_SCALE_FACTOR, x, b, 0.f);
+                bandoAdorno_ = b;
+            }
             if (mapa::Ambiente() == 1) ambiente_ = 1;
             Nat(N::ENABLE_AMBIENT_SPAWNING, 0);  // algun script puede volver a encenderlo
             Enumerar();
@@ -573,12 +589,17 @@
         juego::Teleportar(m ? m : yo, h.pos + Vec3{2, 0.3f, 1}, h.rumbo);
         Log("reunido con el anfitrion en (%.1f, %.1f, %.1f)", h.pos.x, h.pos.y, h.pos.z);
     }
-    void AlHerido(float d) override {
+    uint32_t levantadoEn_ = 0;
+    unsigned heridas_ = 0;
+    void AlHerido(float d, bool deJugador) override {
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (caido_ || !juego::Valido(yo) || cine_ == 1) return;
+        if (!deJugador && !red_.Anfitrion() && !conMundo_) return;  // enemigos del anfitrion que aqui ni se ven
+        if (levantadoEn_ && GetTickCount() - levantadoEn_ < 2500) return;  // que no te tumben segun te levantas
         float v = Nat<float>(N::GET_ACTOR_HEALTH, yo), max = Nat<float>(N::GET_ACTOR_MAX_HEALTH, yo);
         if (v <= 0) return;
-        Log("dano de otro jugador o del mundo compartido: %.0f (vida %.0f/%.0f)", d, v, max);
+        if (++heridas_ <= 300) Log("herido por %s: %.1f (vida %.0f/%.0f)", deJugador ? "un jugador" : "un enemigo", d, v, max);
+        dano::Marcar(yo, d);
         if (v - d > max * 0.1f) return (void)Nat(N::SET_ACTOR_HEALTH, yo, vida_ = v - d);
         Nat(N::SET_ACTOR_HEALTH, yo, vida_ = max * 0.1f);
         Nat(N::SET_ACTOR_INVULNERABILITY, yo, 1);
@@ -598,6 +619,7 @@
         if (!caido_) return;
         caido_ = false;
         Log("levantado");
+        levantadoEn_ = GetTickCount() | 1;
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (!juego::Valido(yo)) return;
         Nat(N::SET_ACTOR_INVULNERABILITY, yo, 0);

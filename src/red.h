@@ -27,6 +27,11 @@ struct Cabecera {
 struct Mundo {
     int32_t hora, clima;
     uint8_t undead, fuego;  // fuego: se puede herir a los companeros
+    uint8_t sonido;         // ver sonido.h; 255 = no se sabe
+};
+struct Herido {  // el anfitrion avisa a un invitado de que le han dado
+    float dano;
+    uint8_t deJugador;  // si no, es de un enemigo de su mundo
 };
 struct Bala {  // un invitado ha herido a otro jugador
     uint8_t quien;
@@ -49,7 +54,7 @@ struct Paquete {
         Mision mision;
         Marcas marcas;
         Bala bala;
-        float dano;
+        Herido herido;
         uint8_t quien;
     };
     Paquete() { memset(this, 0, sizeof *this); }
@@ -83,7 +88,7 @@ public:
         virtual void AlEntrar(int jugador) = 0;
         virtual void AlGente(const Gente&) = 0;
         virtual void AlGolpe(int jugador, const Golpe&) = 0;
-        virtual void AlHerido(float dano) = 0;
+        virtual void AlHerido(float dano, bool deJugador) = 0;
         virtual void AlBala(int de, int a, float dano) = 0;
         virtual void AlLevantar() = 0;
         virtual void AlMision(const Mision&) = 0;
@@ -206,7 +211,10 @@ public:
     void EnviarMision(const Mision& m) { Difundir(T_MISION, 0, &m, sizeof m, -1); }
     void EnviarMarcas(const Marcas& m) { Difundir(T_MARCAS, 0, &m, sizeof m, -1); }
     void EnviarGolpe(const Golpe& g) { if (!anfitrion_) Difundir(T_GOLPE, yo_, &g, sizeof g, -1); }
-    void EnviarHerido(int j, float d) { if (anfitrion_ && pares_[j].activo) Enviar(pares_[j], T_HERIDO, 0, &d, sizeof d); }
+    void EnviarHerido(int j, float d, bool deJugador) {
+        Herido h{d, deJugador};
+        if (anfitrion_ && pares_[j].activo) Enviar(pares_[j], T_HERIDO, 0, &h, sizeof h);
+    }
     void EnviarBala(int j, float d) {
         Bala b{(uint8_t)j, d};
         if (!anfitrion_) Difundir(T_BALA, yo_, &b, sizeof b, -1);
@@ -414,7 +422,7 @@ private:
                 if (anfitrion_ && n == sizeof(Golpe) && GolpeValido(p.golpe)) ev.AlGolpe(quien, p.golpe);
                 break;
             case T_HERIDO:
-                if (!anfitrion_ && quien == 0 && n == sizeof(float) && std::isfinite(p.dano) && p.dano > 0) ev.AlHerido(p.dano);
+                if (!anfitrion_ && quien == 0 && n == sizeof(Herido) && std::isfinite(p.herido.dano) && p.herido.dano > 0) ev.AlHerido(p.herido.dano, p.herido.deJugador != 0);
                 break;
             case T_BALA:
                 if (anfitrion_ && n == sizeof(Bala) && p.bala.quien < MAX_JUGADORES && p.bala.quien != quien && std::isfinite(p.bala.dano) && p.bala.dano > 0 && p.bala.dano <= 5000)
