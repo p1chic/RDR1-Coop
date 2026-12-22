@@ -38,7 +38,7 @@
             juego::Actor q = 0;
             float d = red_.Activo(j) ? comp_[j].Golpes(q) : 0;
             // lo que dispara otro companero llega de su propio juego: aqui no cuenta
-            if (d > 0 && !EsCompanero(q) && (!Mio(q, yo) || Fuego())) red_.EnviarHerido(j, d);
+            if (d > 0 && !EsCompanero(q) && (!Mio(q, yo) || Fuego())) red_.EnviarHerido(j, Mio(q, yo) ? comp_[j].AJugador(d) : d);
         }
         if (ahora - gente_t_ < 100) return;
         gente_t_ = ahora;
@@ -134,10 +134,7 @@
             if (s.muerto) x.flags |= G_MUERTO;
             if (s.hostil) x.flags |= G_HOSTIL;
             if (Nat(N::IS_ACTOR_SHOOTING, s.a)) x.flags |= G_DISPARA;
-            if (!s.muerto && Nat(N::IS_ACTOR_MOUNTED, s.a)) {
-                juego::Actor m = Nat(N::GET_MOUNT, s.a);
-                if (juego::Valido(m)) x.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
-            }
+            if (juego::Actor m = s.muerto ? 0 : juego::Montura(s.a)) x.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
         }
         red_.EnviarGente(g);
         Multiplicar(ahora, yo, miPos, pos, distintos, hostiles, clones);
@@ -150,7 +147,7 @@
     bool fuego_ = g_cfg.fuego != 0;  // lo que quiere el anfitrion
     int escala_ = -1;
     bool Fuego() const { return enRed_ && red_.Conectado() && (red_.Anfitrion() ? fuego_ : mundo_.fuego != 0); }
-    static bool Mio(juego::Actor a, juego::Actor yo) { return a > 0 && (a == yo || (Nat(N::IS_ACTOR_MOUNTED, yo) && a == Nat(N::GET_MOUNT, yo))); }
+    static bool Mio(juego::Actor a, juego::Actor yo) { return a > 0 && (a == yo || a == juego::Montura(yo)); }
     void AplicarFuego(juego::Actor yo) {
         bool si = Fuego();
         Companero::fuego = si;
@@ -505,7 +502,7 @@
             for (int j = 0; j < MAX_JUGADORES; ++j) {
                 juego::Actor q = 0;
                 float g = j == red_.Yo() ? 0 : comp_[j].Golpes(q);
-                if (g > 0 && Mio(q, yo)) red_.EnviarBala(j, g);
+                if (g > 0 && Mio(q, yo)) red_.EnviarBala(j, comp_[j].AJugador(g));
             }
         CambiarMundo(mismo && d < (conMundo_ ? 200.f : 160.f));
         if (conMundo_ && ahora - limpieza_ > 500) {
@@ -539,8 +536,8 @@
         Caida(ahora, yo, h);
     }
     void IrConAnfitrion(juego::Actor yo, const Estado& h) {
-        juego::Actor m = Nat(N::IS_ACTOR_MOUNTED, yo) ? Nat(N::GET_MOUNT, yo) : 0;
-        juego::Teleportar(juego::Valido(m) ? m : yo, h.pos + Vec3{2, 0.3f, 1}, h.rumbo);
+        juego::Actor m = juego::Montura(yo);
+        juego::Teleportar(m ? m : yo, h.pos + Vec3{2, 0.3f, 1}, h.rumbo);
         Log("reunido con el anfitrion en (%.1f, %.1f, %.1f)", h.pos.x, h.pos.y, h.pos.z);
     }
     void AlHerido(float d) override {
@@ -548,6 +545,7 @@
         if (caido_ || !juego::Valido(yo) || cine_ == 1) return;
         float v = Nat<float>(N::GET_ACTOR_HEALTH, yo), max = Nat<float>(N::GET_ACTOR_MAX_HEALTH, yo);
         if (v <= 0) return;
+        Log("dano de otro jugador o del mundo compartido: %.0f (vida %.0f/%.0f)", d, v, max);
         if (v - d > max * 0.1f) return (void)Nat(N::SET_ACTOR_HEALTH, yo, vida_ = v - d);
         Nat(N::SET_ACTOR_HEALTH, yo, vida_ = max * 0.1f);
         Nat(N::SET_ACTOR_INVULNERABILITY, yo, 1);
@@ -557,7 +555,7 @@
     }
     juego::Actor inmovil_ = 0;
     void Inmovil(juego::Actor yo) {  // caido no andas, pero conservas el control para poder abrir los menus
-        juego::Actor m = caido_ && Nat(N::IS_ACTOR_MOUNTED, yo) ? Nat(N::GET_MOUNT, yo) : 0, q = !caido_ ? 0 : juego::Valido(m) ? m : yo;
+        juego::Actor m = caido_ ? juego::Montura(yo) : 0, q = !caido_ ? 0 : m ? m : yo;
         if (q == inmovil_) return;
         if (juego::Valido(inmovil_)) Nat(N::CLEAR_ACTOR_MAX_SPEED, inmovil_);
         if ((inmovil_ = q)) Nat(N::SET_ACTOR_MAX_SPEED_ABSOLUTE, q, 0.01f);

@@ -13,7 +13,7 @@ inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}
 inline Vec3 operator*(Vec3 a, float k) { return {a.x * k, a.y * k, a.z * k}; }
 inline float Len(Vec3 a) { return sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); }
 
-enum : uint8_t { F_DISPARA = 1, F_AGACHADO = 2, F_MONTADO = 4, F_UNDEAD = 8, F_MUERTO = 16, F_CAIDO = 32, F_APUNTA = 64 };
+enum : uint8_t { F_DISPARA = 1, F_AGACHADO = 2, F_MONTADO = 4, F_UNDEAD = 8, F_MUERTO = 16, F_CAIDO = 32, F_APUNTA = 64, F_TIRADO = 128 };  // F_TIRADO: por los suelos, sin control del cuerpo
 
 #pragma pack(push, 1)
 struct Estado {
@@ -24,7 +24,7 @@ struct Estado {
     int16_t modelo, montura, arma;
     uint8_t flags;
     uint16_t vehiculo;  // carro del anfitrion en el que va sentado (0 = ninguno)
-    uint8_t asiento;
+    uint8_t asiento, variante;  // variante: el atuendo del modelo
 };
 #pragma pack(pop)
 

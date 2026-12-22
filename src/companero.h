@@ -15,6 +15,12 @@ class Companero {
     bool agachado_ = false;
     int porque_ = -1;
     Vec3 rumboOrden_{};
+    bool tumbado_ = false;  // el cuerpo esta tirado en el suelo porque su jugador lo esta
+    int variante_ = -1;     // atuendo puesto a la copia
+    uint32_t vestido_ = 0, suelo_ = 0, lejos_ = 0, encara_ = 0, sube_ = 0;
+    float vidaReal_ = 100, golpeT_ = 0;
+    int golpes_ = 0;
+    uint32_t golpeEn_ = 0;
     uint32_t orden_ = 0, disparo_ = 0, espera_ = 0, tp_ = 0, amigo_ = 0;
     bool quieto_ = false, tira_ = false, caido_ = false;
     int hostil_ = 0, malo_ = -1;  // malo_: modelo que este juego no consigue cargar
@@ -54,7 +60,7 @@ public:
     void Vulnerable(bool si) {
         if (si == vulnerable_) return;
         vulnerable_ = si;
-        if (!actor_ || !juego::Valido(actor_)) return;
+        if (!actor_ || tumbado_ || !juego::Valido(actor_)) return;
         Nat(N::SET_ACTOR_INVULNERABILITY, actor_, (int)!si);
         caido_ = false;
         if (si) Resistir();
@@ -68,16 +74,30 @@ public:
     // Dano que ha recibido aqui el cuerpo de un companero desde la ultima vez, y de quien
     float Golpes(juego::Actor& autor) {
         autor = 0;
-        if (!actor_ || !vulnerable_ || !juego::Valido(actor_)) return 0;
+        if (!actor_ || !vulnerable_ || tumbado_ || !juego::Valido(actor_)) return 0;
         autor = Nat(N::GET_LAST_ATTACKER, actor_);
         if (!Nat(N::IS_ACTOR_ALIVE, actor_)) {
             Borrar();
             return 1000;
         }
         float d = VIDA - Nat<float>(N::GET_ACTOR_HEALTH, actor_);
-        if (d < 0.5f) return 0;
+        float t = Nat<float>(N::GET_LAST_HIT_TIME, actor_);
+        bool tocado = t != golpeT_;  // hay impactos a los que el juego les pone dano cero
+        golpeT_ = t;
+        if (d < 0.5f && !(tocado && autor > 0)) return 0;
         Nat(N::SET_ACTOR_HEALTH, actor_, VIDA);
-        return Caido() ? 0 : d;
+        return Caido() ? 0 : (std::max)(d, 0.01f);
+    }
+    // Un tiro mio a otro jugador. El dano del juego va a la medida de la vida de un personaje corriente (unos 35): quitado tal
+    // cual a los 100 de un jugador, que ademas se cura solo, no se notaba. Se pasa a tanto por ciento de la vida de ese personaje.
+    float AJugador(float d) {
+        if (d >= 1000) return d;
+        uint32_t ahora = GetTickCount();
+        bool nuevo = ahora - golpeEn_ > 100;  // el fuego hiere en cada fotograma: el minimo por impacto no vale ahi
+        if (nuevo) golpeEn_ = ahora;
+        float q = std::clamp(d / vidaReal_ * 100.f, nuevo ? 15.f : 0.f, 100.f);
+        if (++golpes_ <= 30) Log("fuego amigo: impacto al jugador %d, dano del juego %.2f de %.0f -> %.0f (arma %d)", id_, d, vidaReal_, q, (int)Nat(N::GET_LAST_HIT_WEAPON, actor_));
+        return q;
     }
     // Invitado: he herido o matado a la copia de un personaje?
     bool MeGolpea(juego::Actor yo, uint32_t ahora, Golpe& g) {
@@ -90,7 +110,7 @@ public:
         float d = vivo ? VIDA - Nat<float>(N::GET_ACTOR_HEALTH, actor_) : VIDA;
         if (d < 0.5f) return false;
         int a = Nat(N::GET_LAST_ATTACKER, actor_);
-        bool mio = a == yo || (a > 0 && Nat(N::IS_ACTOR_MOUNTED, yo) && a == Nat(N::GET_MOUNT, yo));
+        bool mio = a == yo || (a > 0 && a == juego::Montura(yo));
         if (vivo) Nat(N::SET_ACTOR_HEALTH, actor_, VIDA);
         else letal_ = ahora | 1;
         g.dano = d;
@@ -120,8 +140,9 @@ public:
         asiento_ = -1;
         actor_ = caballo_ = 0;
         arma_ = montura_ = -1;
-        muerto_ = false;
-        letal_ = 0;
+        muerto_ = tumbado_ = false;
+        letal_ = suelo_ = lejos_ = 0;
+        variante_ = -1;
         agachado_ = false;
         ajuste_ = apunta_ = orden_ = 0;
     }
@@ -138,7 +159,8 @@ public:
             static const char* const POR[] = {"a la vista", "sin noticias suyas", "en otro modo de juego", "muerto", "lejos"};
             if (r != porque_) Log("companero %d: %s, a %.0f m", id_, POR[porque_ = r], Len(m.e.pos - miPos));
         }
-        if (!Ultimo(ahora) || lejos || otroModo || (m.e.flags & F_MUERTO)) {
+        bool suelo = !npc_ && (m.e.flags & (F_MUERTO | F_CAIDO | F_TIRADO));
+        if (!Ultimo(ahora) || lejos || otroModo || ((m.e.flags & F_MUERTO) && (npc_ || !actor_))) {
             if (actor_) Borrar();
             return;
         }
@@ -146,13 +168,16 @@ public:
         if (actor_ && !juego::Valido(actor_)) actor_ = 0;  // el juego lo quito (carga, limpieza)
         if (!npc_ && m.e.modelo == malo_) m.e.modelo = MODELO_SEGURO;
         if (actor_ && (m.e.modelo != modelo_)) Borrar();
+        if (tumbado_ && !suelo) Borrar();  // se ha levantado: el cuerpo tirado se cambia por uno de pie
         if (!actor_ && (!puedeCrear || !CrearActor(m.e, ahora, yo))) return;
         juego::Usar(modelo_);
         if (montura_ >= 0) juego::Usar(montura_);
         if (carro) return Rodar(m, ahora);
         if (sentado_ && (enCarro != sentado_ || m.e.asiento != asiento_ || !juego::Valido(sentado_))) return Borrar();  // se baja: vuelve a crearse de pie
+        if (suelo) return Tumbar();
+        Vestir(m.e, ahora);
         Montura(m.e, ahora);
-        Arma(m.e);
+        if (ahora - vestido_ > 600) Arma(m.e);  // al vestirlo el juego le vacia los bolsillos
         Amistad(yo, ahora);
         if (npc_) Senyalar();
         if (enCarro && !sentado_) {
@@ -179,6 +204,26 @@ private:
         muertoEn_ = ahora;
         Senyalar();
         if (Nat(N::IS_ACTOR_ALIVE, actor_)) Nat(N::KILL_ACTOR, actor_);
+    }
+    // Su jugador esta por los suelos (golpe, caida del caballo, derribado o muerto): su cuerpo cae de verdad.
+    void Tumbar() {
+        if (tumbado_) return;
+        tumbado_ = true;
+        if (montura_ >= 0) Nat(N::ACTOR_DISMOUNT_NOW, actor_);
+        Nat(N::SET_ACTOR_INVULNERABILITY, actor_, 0);  // si no, KILL_ACTOR no hace nada
+        Nat(N::KILL_ACTOR, actor_);
+        Log("companero %d: al suelo", id_);
+    }
+    // El mismo atuendo que lleva su jugador; sin decirselo, el juego elige uno y a John le faltaban partes.
+    void Vestir(const Estado& e, uint32_t ahora) {
+        if (npc_ || variante_ == e.variante) return;
+        int n = Nat(N::GET_ACTOR_ENUM_VARIATION_COUNT, actor_ ? modelo_ : 0), traia = Nat(N::GET_CURRENT_ACTOR_ENUM_VARIATION, actor_);
+        variante_ = e.variante;
+        Log("companero %d: atuendo %d de %d (traia %d, accesorios %d)", id_, variante_, n, traia, (int)Nat(N::GET_NUM_ACCESSORIES_IN_INVENTORY, actor_));
+        if (variante_ >= n) return;
+        Nat(N::SWITCH_ACTOR_ENUM_VARIATION, actor_, variante_);
+        vestido_ = ahora;
+        arma_ = -1;
     }
     void PermitirTiro(bool si) {
         if (si != tira_) Nat(N::MEMORY_ALLOW_SHOOTING, actor_, (int)(tira_ = si));
@@ -239,6 +284,9 @@ private:
     }
 
     void Resistir() {
+        float max = Nat<float>(N::GET_ACTOR_MAX_HEALTH, actor_);
+        if (max > 1 && max < VIDA - 1) vidaReal_ = max;
+        golpeT_ = Nat<float>(N::GET_LAST_HIT_TIME, actor_);
         Nat(N::SET_ACTOR_MAX_HEALTH, actor_, VIDA);
         Nat(N::SET_ACTOR_HEALTH, actor_, VIDA);
     }
@@ -286,10 +334,17 @@ private:
         return true;
     }
 
-    void Montura(const Estado& e, uint32_t) {
+    void Montura(const Estado& e, uint32_t ahora) {
         int quiere = e.flags & F_MONTADO ? e.montura : -1;
         if (caballo_ && !juego::Valido(caballo_)) caballo_ = 0, montura_ = -1;
-        if (quiere == montura_) return;
+        if (quiere == montura_) {
+            if (quiere >= 0 && ahora - sube_ > 1500 && juego::Montura(actor_) != caballo_) {  // se ha caido o no llego a subir
+                sube_ = ahora;
+                Log("companero %d: no va en su caballo; otra vez arriba", id_);
+                Nat(N::ACTOR_MOUNT_ACTOR, actor_, caballo_);
+            }
+            return;
+        }
         if (montura_ >= 0) {
             Nat(N::ACTOR_DISMOUNT_NOW, actor_);
             if (juego::Valido(caballo_)) Nat(N::DESTROY_ACTOR, caballo_);
@@ -303,6 +358,9 @@ private:
         Nat(N::SET_ACTOR_INVULNERABILITY, caballo_, 1);
         Nat(N::ACTOR_MOUNT_ACTOR, actor_, caballo_);
         montura_ = quiere;
+        sube_ = ahora;
+        orden_ = 0;
+        quieto_ = false;
         Log("companero %d: montado en %d", id_, quiere);
     }
 
@@ -312,37 +370,32 @@ private:
         Nat(N::GIVE_WEAPON_TO_ACTOR, actor_, arma_, 999.f, 1, 1);
     }
 
-    // Lleva el cuerpo a donde esta su jugador. Dos cosas a la vez: el personaje anda solo a la velocidad exacta (de ahi sale
-    // la animacion) y lo que aun se desvie se corrige un poco en cada fotograma, sin saltos.
+    // Lleva el cuerpo a donde esta su jugador andando de verdad: la velocidad y el rumbo se ajustan para alcanzarlo.
+    // Moverlo a mano en cada fotograma le quita la animacion (ver Recolocar): solo se salta si se ha quedado muy lejos.
     void Mover(const Muestra& m, uint32_t ahora, Vec3 miPos) {
         bool montado = montura_ >= 0 && caballo_;
         juego::Actor cuerpo = montado ? caballo_ : actor_;
         Vec3 p = juego::Pos(actor_);
         Vec3 d = m.e.pos - p;
         float plano = sqrtf(d.x * d.x + d.z * d.z), v = Len(m.vel);
-        float rumbo = Nat<float>(N::GET_HEADING, cuerpo), giro = DifAngulo(m.e.rumbo, rumbo);
+        float giro = DifAngulo(m.e.rumbo, Nat<float>(N::GET_HEADING, cuerpo));
         error = Len(d);
         if (error > errorMax) errorMax = error;
-        if (error > (montado ? 15.f : 10.f) + v * 0.5f && ahora - tp_ > 1000) {  // aparicion, carga o viaje: aqui si, de golpe
+        if (Nat(N::IS_ACTOR_RAGDOLL, actor_)) {  // un golpe lo ha tirado solo aqui: que caiga y se levante sin tironearlo
+            if (!suelo_) suelo_ = ahora | 1;
+            if (ahora - suelo_ < 1500) return void(orden_ = 0);
+        } else suelo_ = 0;
+        bool lejos = plano > (montado ? 6.f : 2.5f) + v * 0.6f || fabsf(d.y) > (montado ? 3.f : 1.6f);
+        if (!lejos) lejos_ = 0;
+        else if (!lejos_) lejos_ = ahora | 1;
+        bool mucho = error > (montado ? 15.f : 10.f) + v * 0.5f;  // aparicion, carga o viaje
+        if (lejos && (mucho || ahora - lejos_ > 1200) && ahora - tp_ > 1000) {
             juego::Teleportar(cuerpo, montado ? juego::Pos(caballo_) + d : m.e.pos, m.e.rumbo);
             tp_ = ahora;
             ++saltos;
-            orden_ = 0;
+            orden_ = lejos_ = 0;
             quieto_ = false;
             return;
-        }
-        uint32_t paso = npc_ ? 45 : 0;  // hay hasta 42 copias: a esas les basta con 20 veces por segundo
-        if (!ajuste_) ajuste_ = ahora;
-        if (ahora - ajuste_ > paso) {
-            float dt = (std::min)(ahora - ajuste_, 100u) / 1000.f, k = 1 - expf(-dt * 7);
-            ajuste_ = ahora;
-            bool alto = fabsf(d.y) > 0.35f;  // desniveles pequenyos: que pise el suelo de este juego
-            if (plano > 0.1f || alto || fabsf(giro) > 6) {
-                float corr = plano * k, tope = (v * 0.6f + 6) * dt;
-                float q = corr > tope ? k * tope / corr : k;
-                Vec3 c = juego::Pos(cuerpo) + Vec3{d.x * q, alto ? d.y * k : 0, d.z * q};
-                juego::Recolocar(cuerpo, c, rumbo + giro * k);
-            }
         }
         if (!montado && !!(m.e.flags & F_AGACHADO) != agachado_) {
             agachado_ = !agachado_;
@@ -369,24 +422,29 @@ private:
             orden_ = 0;
             return;
         }
-        if (v < 0.3f && plano < 0.8f) {
+        if (v < 0.3f && plano < (quieto_ ? 0.9f : 0.45f)) {
             if (!quieto_) {
                 Nat(N::TASK_OVERRIDE_CLEAR_MOVETYPE, actor_);
                 Nat(N::TASK_STAND_STILL, actor_, -1.f, 0, 0);
                 quieto_ = true;
                 orden_ = 0;
             }
+            if (fabsf(giro) > 20 && ahora - encara_ > 400) {
+                encara_ = ahora;  // girarlo tambien reinicia la animacion: solo parado y si se nota
+                Nat(N::SET_ACTOR_HEADING, cuerpo, m.e.rumbo, 0);
+            }
             return;
         }
-        // hacia donde va: su velocidad y, si se ha quedado atras, tambien el sitio donde esta
-        float ritmo = v + plano * 0.5f;
+        // Lo que le falta por delante lo recupera corriendo mas, y si se ha pasado afloja
+        float delante = v > 0.3f ? (d.x * m.vel.x + d.z * m.vel.z) / v : plano;
+        float ritmo = v < 0.3f ? std::clamp(plano * 1.5f, 1.f, 5.f) : std::clamp(v + delante * 1.2f, v * 0.5f, v * 1.6f + 1.5f);
         if (!montado) Nat(N::TASK_OVERRIDE_SET_MOVESPEED_ABSOLUTE, actor_, ritmo);
-        Vec3 meta = m.e.pos + m.vel * 1.5f, h = meta - p;
+        Vec3 meta = m.e.pos + m.vel * 1.2f, h = meta - p;
         float lh = sqrtf(h.x * h.x + h.z * h.z) + 0.001f;
         h = {h.x / lh, 0, h.z / lh};
         // repetir la orden cada poco reinicia el paso: solo si cambia de direccion o la meta queda cerca
         bool gira = h.x * rumboOrden_.x + h.z * rumboOrden_.z < 0.985f;
-        if (orden_ && ahora - orden_ < (gira ? 100u : 600u)) return;
+        if (orden_ && ahora - orden_ < (gira ? 150u : 600u)) return;
         orden_ = ahora;
         rumboOrden_ = h;
         quieto_ = false;

@@ -58,8 +58,8 @@ inline Vec3 Pos(Actor a) {
 inline void Teleportar(Actor a, Vec3 p, float rumbo) {
     Nat(N::TELEPORT_ACTOR_WITH_HEADING, a, XY{p.x, p.y}, p.z, rumbo, 1, 1, 1);
 }
-// Lo cambia de sitio sin reiniciar su animacion ni su velocidad: para correcciones pequenyas en cada fotograma.
-// (El primer indicador de la nativa es el que lo reinicia todo: en RDR.exe, 0xAD492D.)
+// Solo para carros. En una persona o un caballo NO vale para corregir poco a poco: con indicadores o sin ellos, la nativa
+// reinicia el arbol de animacion (RDR.exe 0xAD4A3D -> 0xCF01F0) y se deslizan tiesos. Paso en la 0.10.0.
 inline void Recolocar(Actor a, Vec3 p, float rumbo) {
     Nat(N::TELEPORT_ACTOR_WITH_HEADING, a, XY{p.x, p.y}, p.z, rumbo, 0, 0, 0);
 }
@@ -82,6 +82,19 @@ inline bool Camara(Actor yo, Vec3& ojo, Vec3& dir) {
     }
     dir = dir * (float)g_sentidoCam;
     return true;
+}
+// En que va montado, o 0. (IS_ACTOR_MOUNTED no sirve: dice si alguien va montado ENCIMA de ese actor; mira +0x894, el jinete.)
+inline Actor Montura(Actor a) {
+    Actor m = Nat(N::GET_MOUNT, a);
+    return Valido(m) ? m : 0;
+}
+// Tirado por el suelo sin control. Solo cuenta si dura algo, si no dura demasiado y si antes se le ha visto de pie.
+inline bool Tirado(Actor a, uint32_t ahora) {
+    static uint32_t desde = 0;
+    static bool visto = false;
+    if (!Nat(N::IS_ACTOR_RAGDOLL, a)) return visto = true, desde = 0, false;
+    if (!desde) desde = ahora | 1;
+    return visto && ahora - desde > 250 && ahora - desde < 10000;
 }
 inline void ApuntarA(Actor a, Vec3 p, float seg) {
     Vector v(p);
@@ -137,13 +150,12 @@ inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     e.vida = Nat<float>(N::GET_ACTOR_HEALTH, yo);
     e.modelo = (int16_t)modelo;
     e.montura = -1;
-    if (Nat(N::IS_ACTOR_MOUNTED, yo)) {
-        Actor m = Nat(N::GET_MOUNT, yo);
-        if (Valido(m)) {
-            e.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
-            e.flags |= F_MONTADO;
-        }
+    if (Actor m = Montura(yo)) {
+        e.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
+        e.flags |= F_MONTADO;
     }
+    if (Nat(N::GET_ACTOR_ENUM, yo) == modelo) e.variante = (uint8_t)std::clamp((int)Nat(N::GET_CURRENT_ACTOR_ENUM_VARIATION, yo), 0, 255);
+    if (Tirado(yo, ahora)) e.flags |= F_TIRADO;
     int arma = Nat(N::GET_WEAPON_IN_HAND, yo);
     e.arma = (int16_t)(arma >= 0 && arma < 200 ? arma : -1);
     if (Nat(N::IS_ACTOR_SHOOTING, yo)) e.flags |= F_DISPARA;

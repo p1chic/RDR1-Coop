@@ -11,6 +11,7 @@
 #define X __declspec(dllexport)
 using Main = void (*)();
 struct A { bool vivo; int modelo, monta; float p[3], r, dest[3], v; bool enemigo, puede; int sustos; float vida = 100, max = 100; int bando = 0, atac = 0; bool inv = false; std::string nom; bool npc = false; DWORD mu = 0; int en = 0, as = 0, tira = 0; float ve = 0; };
+static int g_montados, g_vestidos;
 static Main g_main;
 static A g_a[128];
 static int g_mundo, g_heridas, g_hechas, g_matados, g_objetivos, g_ambiente = 1, g_puestaMal; static bool g_script; static std::string g_obj; static float g_minVida = 100;
@@ -191,7 +192,7 @@ static void Vida(float s) {
     }
 }
 extern "C" X bool FakeRegistered() { return g_main != nullptr; }
-extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, Modelos().c_str()); }
+extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d montados=%d vestidos=%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, g_montados, g_vestidos, Modelos().c_str()); }
 X void scriptRegister(HMODULE, Main m) { g_main = m; }
 X void scriptWait(DWORD) {
     Sleep(8);
@@ -246,6 +247,23 @@ X uint64_t* nativeCall() {
         case N::SET_ACTOR_HEALTH: if (a) { if (F(1) > a->max) ++g_puestaMal; a->vida = min(F(1), a->max); } break;
         case N::KILL_ACTOR: case N::KILL_ACTOR_WITH_KILLER: if (a) a->vida = 0, ++g_matados; break;
         case N::SET_ACTOR_INVULNERABILITY: if (a) a->inv = g_args[1] != 0; break;
+        case N::GET_MOUNT: { float s = (GetTickCount() - g_t0) / 1000.f;  // el anfitrion va a caballo de 10 a 14 s
+            if (g_args[0] == 1 && g_mundo == 1 && s > 10 && s < 14) { A& c = g_a[127]; c.vivo = c.npc = true; c.modelo = 930; memcpy(c.p, g_a[1].p, 12); c.r = g_a[1].r; g_ret = 127; }
+            else if (g_args[0] != 1 && a) g_ret = a->monta;
+            break; }
+        case N::IS_ACTOR_HORSE: g_ret = a && a->modelo == 930; break;
+        case N::ACTOR_MOUNT_ACTOR: if (a && Ac(1) && Ac(1)->modelo == 930) a->monta = (int)g_args[1], ++g_montados; else ++g_puestaMal; break;
+        case N::ACTOR_DISMOUNT_NOW: if (a) a->monta = 0; break;
+        case N::IS_ACTOR_RAGDOLL: { float s = (GetTickCount() - g_t0) / 1000.f; g_ret = g_args[0] == 1 && g_mundo == 2 && s > 9 && s < 10.5f; break; }  // el invitado se cae de 9 a 10,5 s
+        case N::SWITCH_ACTOR_ENUM_VARIATION: if (!a || (int)g_args[1] < 0 || (int)g_args[1] >= 2) ++g_puestaMal; else ++g_vestidos; break;
+        case N::GET_LAST_HIT_TIME: {  // solo cambia cuando le quitan vida, no cuando se la reponen
+            static float antes[NA], cuando[NA];
+            if (!a) break;
+            int i = (int)(a - g_a);
+            if (a->vida < antes[i]) cuando[i] += 1;
+            antes[i] = a->vida;
+            Ret(cuando[i]);
+            break; }
         case N::GET_LAST_ATTACKER: g_ret = a ? a->atac : 0; break;
         case N::GET_ACTOR_FACTION: g_ret = a ? a->bando : 0; break;
         case N::SET_ACTOR_FACTION: if (a) a->bando = (int)g_args[1]; break;
@@ -276,7 +294,7 @@ X uint64_t* nativeCall() {
             }
             break;
         case N::DESTROY_ACTOR: if (a) a->vivo = false, ++g_borrados; break;
-        case N::TELEPORT_ACTOR_WITH_HEADING: if (a) memcpy(a->p, &g_args[1], 8), a->p[2] = F(2), a->r = F(3), a->v = g_args[4] ? 0 : a->v, g_reinicios += (int)g_args[4]; break;
+        case N::TELEPORT_ACTOR_WITH_HEADING: if (a) memcpy(a->p, &g_args[1], 8), a->p[2] = F(2), a->r = F(3), a->v = 0, ++g_reinicios; break;  // con o sin indicador, reinicia la animacion (0xCF01F0)
         case N::TASK_OVERRIDE_SET_MOVESPEED_ABSOLUTE: if (a && a->v > 0) a->ve = F(1); break;
         case N::TASK_OVERRIDE_CLEAR_MOVETYPE: if (a) a->ve = 0; break;
         case N::SET_ACTOR_MAX_SPEED_ABSOLUTE: if ((int)g_args[0] == 112 || F(1) > 1) ++g_puestaMal; else ++g_quietos; break;

@@ -16,7 +16,7 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.10.2"
+#define COOP_VERSION "0.11.0"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
@@ -173,7 +173,7 @@ public:
         }
         if (hayMenu_) {
             bool vale = g_cfg.propio == 1 && !(SoloUndead(g_cfg.modelo) && !undead_);
-            bool puede = control_ == 1 && cine_ != 1 && !bloqueado_ && !caido_ && Nat(N::IS_ACTOR_ALIVE, yo) && !Nat(N::IS_ACTOR_MOUNTED, yo) && !Nat(N::IS_ACTOR_INSIDE_VEHICLE, yo);
+            bool puede = control_ == 1 && cine_ != 1 && !bloqueado_ && !caido_ && Nat(N::IS_ACTOR_ALIVE, yo) && !juego::Montura(yo) && !Nat(N::IS_ACTOR_INSIDE_VEHICLE, yo);
             if (disfraz_.Tick(ahora, yo, vale ? g_cfg.modelo : -1, puede, g_cfg.ruta)) menu_.Aviso(T("Ese personaje no se puede llevar en tu pantalla"));
             disfraz_.Mantener();
         }
