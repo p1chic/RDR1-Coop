@@ -8,11 +8,12 @@
 #include "sonda.h"
 #include "deadeye.h"
 #include "actualizar.h"
+#include "punteria.h"
 #include <cwchar>
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.6.0"
+#define COOP_VERSION "0.7.0"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
@@ -81,6 +82,7 @@ class Coop : Red::Eventos {
     Discord discord_;
     DeadEye deadeye_;
     Actualizar actualizar_;
+    Punteria punteria_;  // desde que se abrio el juego
     bool avisoVersion_ = false;
     bool hayMenu_ = false, salaRed_ = false, bloqueado_ = false, avisoModo_ = false;
     std::string claveSala_, nombreSala_;
@@ -109,6 +111,7 @@ public:
         Log("modo %s", g_cfg.modo);
         hayMenu_ = !fantasma_ && !anf && !inv && g_pantalla.Iniciar(GetModuleHandleW(L"ScriptHookRDR.dll"), g_cfg.tecla);
         menu_.raton = g_cfg.raton;
+        menu_.fotos.Iniciar(GetModuleHandleW(L"ScriptHookRDR.dll"));
         if (hayMenu_) actualizar_.Iniciar(g_cfg.repo, COOP_VERSION);
         if (hayMenu_ && g_cfg.mando) g_pantalla.IniciarMando();
         if (hayMenu_) discord_.Iniciar(g_cfg.discord, [this](uint64_t s) { sala_.Pedir(s, "Discord"); });
@@ -121,6 +124,8 @@ public:
         if (reinicio_) {
             reinicio_ = false;
             Limpiar();
+            punteria_.Olvidar();
+            menu_.fotos.Olvidar();
         }
         if (hayMenu_) Sesion();
         if (enRed_) red_.Tick(ahora, *this);
@@ -144,6 +149,10 @@ public:
                 if (fantasma_) fan_.e[fan_.w++ % Fantasmas::N] = e;
             }
         }
+        punteria_.Tick(ahora, yo, [this](int a) {  // antes que el mundo, que repone la vida de las copias
+            for (auto& c : comp_) if (c.Es(a)) return true;
+            return false;
+        });
         if (fantasma_) MoverFantasmas(ahora);
         if (enRed_) SincronizarMundo(ahora);
         Vec3 p = juego::Pos(yo);
@@ -165,6 +174,7 @@ public:
             Log("estado: pos=(%.1f, %.1f, %.1f) undead=%d companeros=%d", p.x, p.y, p.z, undead_, n);
             int g = 0;
             for (auto& c : gente_) g += c.Vivo();
+            if (punteria_.disparos || punteria_.bajas) Log("  punteria: disparos=%d aciertos=%d bajas=%d", punteria_.disparos, punteria_.aciertos, punteria_.bajas);
             if (enRed_) Log("  mundo: propios=%d refuerzos=%u bajas_ajenas=%u copias=%d quitados=%u", (int)seres_.size(), refuerzos_, bajas_, g, quitados_);
             for (int i = 0; i < MAX_JUGADORES; ++i)
                 if (comp_[i].Vivo()) {

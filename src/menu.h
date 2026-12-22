@@ -5,6 +5,7 @@
 #include "textos.h"
 #include "raton.h"
 #include "cursores.h"
+#include "fotos.h"
 
 class Menu {
 public:
@@ -13,6 +14,7 @@ public:
         std::function<void()> elegir;
         std::function<void(int)> cambiar;  // flechas izquierda y derecha
         bool activa = true;
+        int foto = -1;  // casilla de arte/caras.png
     };
     using Pagina = std::function<void(Menu&)>;
     std::string titulo, nota;
@@ -56,6 +58,7 @@ public:
         p.Texto(x, y - 0.03f, t, caido ? Color{226, 70, 58, 255} : HUESO, 0.021f, 1);
     }
 
+    Fotos fotos;
     bool undead = false, raton = true;  // cambia el cursor; apaga el raton
 
     void Tick(const Pantalla& p, Pagina principal) {
@@ -97,10 +100,11 @@ private:
     size_t max_ = 40;
     bool oculto_ = false, conRaton_ = false;
     float rx_ = 0.5f, ry_ = 0.5f;
+    bool fotos_ = false;
 
     int FilaEn(float x, float y) const {
-        int i = (int)floorf((y - (Y + 0.085f)) / ALTO) + pila_.back().desde;
-        bool dentro = x >= X && x <= X + W && y >= Y + 0.085f && i < pila_.back().desde + VISIBLES;
+        int i = (int)floorf((y - (Y + 0.085f)) / Alto()) + pila_.back().desde;
+        bool dentro = x >= X && x <= X + W && y >= Y + 0.085f && i < pila_.back().desde + Vis();
         return !texto_ && dentro && i >= 0 && i < (int)filas.size() && filas[i].activa ? i : -1;
     }
     void ConRaton() {
@@ -139,9 +143,10 @@ private:
         int n = (int)filas.size();
         s = n ? std::clamp(s, 0, n - 1) : 0;
         for (int i = 0; i < n && !filas[s].activa; ++i) s = (s + 1) % n;
+        fotos_ = std::any_of(filas.begin(), filas.end(), [](const Fila& f) { return f.foto >= 0; });
         int& d = pila_.back().desde;  // la lista solo se mueve si la fila elegida se sale
-        d = std::clamp(d, (std::max)(0, s - VISIBLES + 1), s);
-        d = std::clamp(d, 0, (std::max)(0, n - VISIBLES));
+        d = std::clamp(d, (std::max)(0, s - Vis() + 1), s);
+        d = std::clamp(d, 0, (std::max)(0, n - Vis()));
     }
     void Navegar(int vk) {
         int n = (int)filas.size();
@@ -175,13 +180,14 @@ private:
 
     static constexpr Color HUESO{236, 224, 200, 255}, GRIS{150, 138, 120, 255}, ROJO{158, 24, 20, 255}, NEGRO{14, 10, 8, 232}, SUAVE{236, 224, 200, 28};
     static constexpr float X = 0.055f, Y = 0.14f, W = 0.40f, ALTO = 0.042f, MARGEN = 0.014f;
-    static constexpr int VISIBLES = 11;
+    int Vis() const { return fotos_ ? 8 : 11; }
+    float Alto() const { return fotos_ ? 0.06f : ALTO; }
 
-    void Pintar(const Pantalla& p) const {
+    void Pintar(const Pantalla& p) {
         int n = (int)filas.size(), s = pila_.back().sel;
-        int desde = pila_.back().desde, hasta = (std::min)(n, desde + VISIBLES);
+        int desde = pila_.back().desde, hasta = (std::min)(n, desde + Vis());
         int alto = texto_ ? 2 : (std::max)(1, hasta - desde);
-        float h = 0.085f + alto * ALTO + 0.085f;
+        float h = 0.085f + alto * (texto_ ? ALTO : Alto()) + 0.085f;
         p.Rect(X, Y, W, h, NEGRO);
         p.Rect(X, Y, W, 0.006f, ROJO);
         p.Texto(X + MARGEN, Y + 0.022f, titulo, HUESO, 0.036f);
@@ -195,18 +201,21 @@ private:
             Pie(p, Y + h, p.ConMando() ? T("A: aceptar     B: cancelar     Escribe con el teclado") : T("Intro: aceptar     F7: cancelar"));
             return;
         }
-        for (int i = desde; i < hasta; ++i, y += ALTO) {
+        float al = Alto(), ty = (al - 0.023f) / 2, foto = al - 0.006f, sangria = fotos_ ? foto / Raton::Aspecto() + 0.012f : 0;
+        fotos.NuevoFotograma();
+        for (int i = desde; i < hasta; ++i, y += al) {
             const Fila& f = filas[i];
-            if (i == s && f.activa) p.Rect(X, y, W, ALTO, ROJO);
+            if (i == s && f.activa) p.Rect(X, y, W, al, ROJO);
+            if (f.foto >= 0) fotos.Pintar(f.foto, X + MARGEN, y + 0.003f, foto / Raton::Aspecto(), foto);
             Color c = f.activa ? HUESO : GRIS;
-            p.Texto(X + MARGEN, y + 0.0095f, f.izq, c, 0.023f);
+            p.Texto(X + MARGEN + sangria, y + ty, f.izq, c, 0.023f);
             std::string d = f.cambiar && i == s ? "\xC2\xAB " + f.der + " \xC2\xBB" : f.der;
-            p.Texto(X + W - MARGEN, y + 0.0095f, d, i == s ? HUESO : GRIS, 0.023f, 2);
+            p.Texto(X + W - MARGEN, y + ty, d, i == s ? HUESO : GRIS, 0.023f, 2);
         }
         if (!nota.empty()) p.Texto(X + MARGEN, y + 0.012f, nota, GRIS, 0.019f);
         if (conRaton_) return Pie(p, Y + h, T("Clic: elegir     Clic derecho: volver     Rueda: mover"));
         if (p.ConMando()) return Pie(p, Y + h, T("Cruceta: mover     A: elegir     B: volver"));
-        Pie(p, Y + h, T("Flechas: mover     Intro: elegir     Retroceso: volver") + (n > VISIBLES ? "     " + std::to_string(s + 1) + "/" + std::to_string(n) : std::string()));
+        Pie(p, Y + h, T("Flechas: mover     Intro: elegir     Retroceso: volver") + (n > Vis() ? "     " + std::to_string(s + 1) + "/" + std::to_string(n) : std::string()));
     }
     static void Pie(const Pantalla& p, float abajo, const std::string& t) {
         p.Rect(X, abajo - 0.04f, W, 0.001f, SUAVE);

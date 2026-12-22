@@ -49,6 +49,17 @@ X void drawText(float x, float y, const char* t, int r, int g, int b, int a, int
     if (!g_listo) ++g_congela;
     g_d.push_back({'T', x, y, 0, 0, tam, r, g, b, a, al, t});
 }
+X int registerSprite(unsigned w, unsigned h, const void* d) {
+    static int id; if (!g_listo) ++g_congela;
+    char n[40]; sprintf(n, "sprite_%d_%u_%u.rgba", ++id, w, h); if (FILE* f = fopen(n, "wb")) { fwrite(d, 4, w * h, f); fclose(f); }
+    return id;
+}
+X void drawSprite(float x, float y, float w, float h, int id, float, int r, int g, int b, int a) {
+    if (!g_listo) ++g_congela;
+    g_d.push_back({'S', x, y, w, h, 0, r, g, b, a, id, ""});
+}
+static float g_mun = 60; static DWORD g_tira;
+static void Accion(const std::string& q, int i);
 X void keyboardHandlerRegister(Tec t) { g_tec = t; }
 static void Pulsa(DWORD vk) { if (g_tec) g_tec(vk, 1, (BYTE)MapVirtualKeyA(vk, 0), 0, 0, 0, 0), g_tec(vk, 1, (BYTE)MapVirtualKeyA(vk, 0), 0, 0, 1, 1); }
 struct G { DWORD ms; std::string q, v; };
@@ -72,6 +83,7 @@ static void Guion() {
             fclose(f);
         }
     } else if (a.q == "tecla") Pulsa(a.v == "F7" ? VK_F7 : a.v == "ATRAS" ? VK_BACK : a.v == "DER" ? VK_RIGHT : a.v == "IZQ" ? VK_LEFT : VK_RETURN);
+    else if (a.q == "tiro" || a.q == "herir" || a.q == "matar" || a.q == "ajeno" || a.q == "recarga") Accion(a.q, atoi(a.v.c_str()));
     else if (a.q == "raton" || a.q == "clic" || a.q == "clicder" || a.q == "rueda") {
         static LPARAM donde; HWND h = nullptr; DWORD pid = 0;
         while ((h = FindWindowExA(nullptr, h, nullptr, "Red Dead Redemption")) != nullptr) { GetWindowThreadProcessId(h, &pid); if (pid == GetCurrentProcessId()) break; }
@@ -104,6 +116,12 @@ extern "C" X void FakeRun(int crash, int undead, float radio, float fase, int ho
         pon(110, 1100, -8, 8, 3, false); pon(111, 900, -8, 11, 3, false); pon(112, 401, -8, 8, 3, false); g_a[111].tira = 110; g_a[112].en = 110; }
     if (g_mundo == 2) { pon(100, 400, 3.5f, -3, 3, false); pon(101, 310, 6, 6, 7, true); }
     g_main();
+}
+static void Accion(const std::string& q, int i) {
+    if (q == "recarga") { g_mun -= 6; return; }
+    if (q != "ajeno") --g_mun, g_tira = GetTickCount();
+    if (q == "tiro") return;
+    g_a[i].vida -= q == "herir" ? 20 : 9999; g_a[i].atac = q == "ajeno" ? 101 : 1;
 }
 static int Cuenta(int q) {
     int n = 0;
@@ -232,9 +250,10 @@ X uint64_t* nativeCall() {
         case N::GET_ACTOR_HEALTH: Ret(a ? a->vida : 0); break;
         case N::GET_POSITION: Vuelta(1, a ? a->p[0] : 0, a ? a->p[1] : 0, a ? a->p[2] : 0); break;
         case N::GET_HEADING: Ret(a ? a->r : 0); break;
+        case N::ACTOR_GET_WEAPON_AMMO: Ret(g_mun); break;
         case N::GET_ACTOR_ENUM: g_ret = a ? a->modelo : -1; break;
         case N::GET_WEAPON_IN_HAND: g_ret = 5; break;
-        case N::IS_ACTOR_SHOOTING: { DWORD s = GetTickCount() - g_t0; g_ret = s > 7000 && s < 7600; break; }
+        case N::IS_ACTOR_SHOOTING: { DWORD s = GetTickCount() - g_t0; g_ret = (s > 7000 && s < 7600) || GetTickCount() - g_tira < 100; break; }
         case N::FIND_NAMED_LAYOUT: case N::CREATE_LAYOUT: case N::IS_LAYOUTREF_VALID: g_ret = 9; break;
         case N::STREAMING_REQUEST_ACTOR: if (!g_pedidos[(int)g_args[0]]) g_pedidos[(int)g_args[0]] = (int)GetTickCount(); break;
         case N::IS_ACTORENUM_INSTALLED: g_ret = g_args[0] != 608; break;

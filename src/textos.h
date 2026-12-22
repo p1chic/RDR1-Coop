@@ -29,6 +29,8 @@ inline constexpr const char* TEXTOS[][NUM_IDIOMAS] = {
     {"En una misión", "On a mission", "En mission", "In einer Mission", "In missione", "Em uma missão"},
     {"En una misión, en cooperativo", "On a co-op mission", "En mission en coopération", "In einer Koop-Mission", "In missione cooperativa", "Em uma missão cooperativa"},
     {"Jugando como {}", "Playing as {}", "Joue {}", "Spielt als {}", "Gioca come {}", "Jogando como {}"},
+    {"Bajas: {}", "Kills: {}", "Victimes : {}", "Kills: {}", "Uccisioni: {}", "Abates: {}"},
+    {"Precisión: {} %", "Accuracy: {}%", "Précision : {} %", "Treffer: {} %", "Precisione: {}%", "Precisão: {}%"},
     {"Conseguir el mod", "Get the mod", "Obtenir le mod", "Mod holen", "Scarica la mod", "Baixar o mod"},
     {"Historia", "Story", "Histoire", "Story", "Storia", "História"},
     {"Tu personaje", "Your character", "Votre personnage", "Deine Figur", "Il tuo personaggio", "Seu personagem"},

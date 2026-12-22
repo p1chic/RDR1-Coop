@@ -88,4 +88,5 @@ constexpr uint64_t GET_NUM_DRAFTED_ACTORS = 0xDAB0D820;  // (Actor actor) int
 constexpr uint64_t GET_DRAFT_ACTOR = 0x48D5121D;  // (int harnessId, Actor actor) Actor
 constexpr uint64_t ATTACH_DRAFT_TO_VEHICLE = 0xB0A81226;  // (Actor actor, Vehicle vehicle, int harnessId, BOOL p3) void
 constexpr uint64_t STREAMING_EVICT_ACTOR = 0x6661CF89;  // (int actorEnum, int p1) void
+constexpr uint64_t ACTOR_GET_WEAPON_AMMO = 0x43DEDFAE;  // (Actor actor, int weaponEnum) float
 }

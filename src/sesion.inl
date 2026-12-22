@@ -101,6 +101,8 @@
             e.jugadores = (std::max)(1, Jugadores());
             e.max = (std::max)(e.jugadores, g_steam.Limite(sala_.id));
         }
+        if (punteria_.bajas || punteria_.disparos) e.linea1 += " \xC2\xB7 " + F("Bajas: {}", punteria_.bajas);
+        if (punteria_.disparos) e.linea1 += " \xC2\xB7 " + F("Precisión: {} %", punteria_.Precision());
         discord_.Poner(e);
     }
 
@@ -125,8 +127,10 @@
     void PPersonaje(Menu& m) {
         m.titulo = T("Tu personaje");
         for (auto& p : PERSONAJES) {
+            int casilla = menu_.fotos.Hay() ? (int)(&p - PERSONAJES) : -1;
             if ((p.undead && !undead_) || !Nat(N::IS_ACTORENUM_INSTALLED, p.modelo)) continue;
             m.filas.push_back(Boton(T(p.nombre), [this, q = p.modelo] { PonerModelo(q); }, true, p.modelo == g_cfg.modelo ? T("elegido") : ""));
+            m.filas.back().foto = casilla;
         }
         m.nota = m.filas.empty() ? T("Este juego no tiene ninguno de la lista.") : T("Así te ven los demás. En tu pantalla sigues igual.");
     }
