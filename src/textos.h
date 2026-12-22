@@ -131,6 +131,9 @@ inline constexpr const char* TEXTOS[][NUM_IDIOMAS] = {
     {"La sala usa otra versión del mod", "The lobby uses another version of the mod", "Le salon utilise une autre version du mod", "Die Lobby nutzt eine andere Mod-Version", "La stanza usa un'altra versione della mod", "A sala usa outra versão do mod"},
     {"El anfitrión ya no está en la sala", "The host is no longer in the lobby", "L'hôte n'est plus dans le salon", "Der Host ist nicht mehr in der Lobby", "L'host non è più nella stanza", "O anfitrião não está mais na sala"},
     {"Idioma", "Language", "Langue", "Sprache", "Lingua", "Idioma"},
+    {"Versión {} instalada: se usará al volver a abrir el juego", "Version {} installed: it starts next time you open the game", "Version {} installée : active au prochain lancement du jeu", "Version {} installiert: aktiv beim nächsten Spielstart", "Versione {} installata: attiva al prossimo avvio del gioco", "Versão {} instalada: vale na próxima vez que abrir o jogo"},
+    {"Versión {} instalada: reabre el juego", "Version {} installed: restart the game", "Version {} installée : relancez le jeu", "Version {} installiert: Spiel neu starten", "Versione {} installata: riavvia il gioco", "Versão {} instalada: reabra o jogo"},
+    {"Actualizar el mod solo", "Update the mod automatically", "Mise à jour automatique", "Mod automatisch aktualisieren", "Aggiorna il mod da solo", "Atualizar o mod sozinho"},
     {"Hay una versión nueva: {}", "New version available: {}", "Nouvelle version : {}", "Neue Version verfügbar: {}", "Nuova versione: {}", "Nova versão: {}"},
     {"abrir la página", "open the page", "ouvrir la page", "Seite öffnen", "apri la pagina", "abrir a página"},
 };

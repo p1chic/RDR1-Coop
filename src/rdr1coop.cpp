@@ -14,11 +14,11 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.8.1"
+#define COOP_VERSION "0.9.0"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
-    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton, propio;
+    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton, propio, actualizar;
     char idioma[8], repo[128];
     char ruta[MAX_PATH];
 } g_cfg;
@@ -52,6 +52,7 @@ static void LeerConfig(HMODULE self) {
     t("idioma", "auto", g_cfg.idioma, sizeof g_cfg.idioma);
     t("repositorio", "", g_cfg.repo, sizeof g_cfg.repo);
     g_cfg.raton = i("raton", 1, 0, 1);
+    g_cfg.actualizar = i("actualizar", 1, 0, 1);
     g_cfg.propio = i("cambiar_modelo", -1, -1, 1);
     g_idioma = BuscarIdioma(g_cfg.idioma);
     g_cfg.nombres = i("nombres", 1, 0, 1);
@@ -115,7 +116,10 @@ public:
         hayMenu_ = !fantasma_ && !anf && !inv && g_pantalla.Iniciar(GetModuleHandleW(L"ScriptHookRDR.dll"), g_cfg.tecla);
         menu_.raton = g_cfg.raton;
         menu_.fotos.Iniciar(GetModuleHandleW(L"ScriptHookRDR.dll"));
-        if (hayMenu_) actualizar_.Iniciar(g_cfg.repo, COOP_VERSION);
+        if (hayMenu_) {
+            static const char* volatile marca = "RDR1COOP_VERSION=" COOP_VERSION ";";  // lo busca la version anterior antes de instalar esta
+            actualizar_.Iniciar(g_cfg.repo, strchr(marca, '=') ? COOP_VERSION : "", g_cfg.actualizar);
+        }
         if (GetPrivateProfileIntA("coop", "cambio_en_curso", 0, g_cfg.ruta)) {
             Log("disfraz: el juego se cerro justo despues de cambiar de modelo; se apaga");
             WritePrivateProfileStringA("coop", "cambio_en_curso", nullptr, g_cfg.ruta);

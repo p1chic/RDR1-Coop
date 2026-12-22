@@ -22,8 +22,11 @@ SI ALGO VA MAL
 - Guarda el archivo RDR1Coop.log de la carpeta del juego: ahi queda lo que ha pasado.
 
 INTERNET
-El mod usa Steam y Discord. Al arrancar pregunta a GitHub si hay una version nueva; solo avisa,
-no descarga nada. Para que no pregunte: repositorio=no en RDR1Coop.ini.
+El mod usa Steam y Discord. Al arrancar pregunta a GitHub si hay una version nueva. Si la
+hay, la descarga, comprueba que ha llegado bien y la deja puesta para la proxima vez que abras el
+juego. Para que solo avise: actualizar=0 en RDR1Coop.ini (o en el menu). Para que ni pregunte:
+repositorio=no. La version anterior se guarda como RDR1Coop.anterior: si la nueva te falla, borra
+RDR1Coop.asi, cambia el nombre de esa a RDR1Coop.asi y pon actualizar=0.
 
 QUITAR
 Borra RDR1Coop.asi, RDR1Coop.ini y RDR1Coop.log. Si no usas otros mods, tambien
@@ -38,4 +41,6 @@ Co-op for Red Dead Redemption (PC, Steam), up to 4 players. Test version: back u
 3. Start the game from Steam, load a save and press F7 (or L3 + R3). Everyone needs the same
    version and the same mode (story or Undead Nightmare). The host starts the missions.
 The menu follows your Windows language; you can change it in the menu.
-On startup the mod asks GitHub for the latest version. It only tells you, it downloads nothing.
+On startup the mod asks GitHub for the latest version. If it is
+newer, it downloads it, checks it and uses it the next time you open the game. To only be told, set
+actualizar=0 in RDR1Coop.ini (or in the menu). To turn the check off, set repositorio=no.

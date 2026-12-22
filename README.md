@@ -9,7 +9,7 @@ Cooperativo para *Red Dead Redemption* (PC, Steam), hasta 4 jugadores, en la his
 - Enemigos, daño, caídas, objetivos y marcadores compartidos; más enemigos cuantos más jugadores.
 - Personaje a elegir, fuego amigo opcional.
 - Menú con teclado, ratón o mando, en español, inglés, francés, alemán, italiano y portugués.
-- Avisa cuando hay una versión nueva. No descarga nada por su cuenta.
+- Se actualiza solo desde las versiones publicadas aquí. Se puede apagar en el menú o con `actualizar=0`, y entonces solo avisa.
 
 ## Instalar
 

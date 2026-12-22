@@ -42,8 +42,16 @@ static DWORD WINAPI GitHubFalso(LPVOID) {
     listen(s, 4);
     for (;;) {
         SOCKET c = accept(s, nullptr, nullptr); char b[2048]; int n = recv(c, b, 2047, 0); b[n > 0 ? n : 0] = 0;
-        if (FILE* f = fopen("api.txt", "w")) { fputs(b, f); fclose(f); }
-        char j[200], r[400]; sprintf(j, "{\"tag_name\":\"v%s\"}", getenv("API_VERSION")); int k = sprintf(r, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", (int)strlen(j), j);
+        if (FILE* f = fopen("api.txt", "a")) { fputs(b, f); fclose(f); }
+        const char* sha = getenv("API_SHA");  // con archivo adjunto: nuevo.bin
+        if (strstr(b, "/releases/download/")) {
+            static char d[8 << 20]; int t = 0; if (FILE* f = fopen("nuevo.bin", "rb")) { t = (int)fread(d, 1, sizeof d, f); fclose(f); }
+            char h[100]; int e = sprintf(h, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"); send(c, h, e, 0);
+            for (int i = 0; i < t;) { int q = send(c, d + i, t - i, 0); if (q <= 0) break; i += q; }
+            shutdown(c, SD_SEND); closesocket(c); continue;
+        }
+        char j[600], r[900]; if (sha) sprintf(j, "{\"tag_name\":\"v%s\",\"name\":\"x\",\"assets\":[{\"name\":\"otro.zip\",\"size\":5,\"digest\":\"sha256:00\"},{\"name\":\"RDR1Coop.asi\",\"label\":null,\"size\":%s,\"digest\":\"sha256:%s\"}]}", getenv("API_VERSION"), getenv("API_TAM"), sha);
+        else sprintf(j, "{\"tag_name\":\"v%s\"}", getenv("API_VERSION")); int k = sprintf(r, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", (int)strlen(j), j);
         send(c, r, k, 0); shutdown(c, SD_SEND); closesocket(c);
     }
 }

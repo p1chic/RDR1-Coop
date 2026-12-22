@@ -1,4 +1,4 @@
-# Lo llama publicar.bat. -Origen y -SinAbrir son para probarlo con un repositorio local.
+﻿# Lo llama publicar.bat. -Origen y -SinAbrir son para probarlo con un repositorio local.
 param([string]$Repo, [string]$Origen, [switch]$SinAbrir)
 $raiz = Split-Path $PSScriptRoot; Set-Location $raiz
 function Orden($f) { & $f; if ($LASTEXITCODE) { Write-Host 'Algo ha fallado: no se sigue.'; exit 1 } }
@@ -29,7 +29,7 @@ if (git ls-remote --heads origin main) {
   if ($LASTEXITCODE) { Orden { git merge -q --allow-unrelated-histories -X ours -m "Une el repositorio de GitHub" origin/main } }
 }
 Orden { git push -u origin main }
-Write-Host "`nCodigo subido. Falta la version descargable: arrastra $zip a la pagina y pulsa Publish release."
+Write-Host "`nCodigo subido. Falta la version descargable: arrastra a la pagina $zip y tambien salida\RDR1Coop.asi (lo usa la actualizacion automatica), y pulsa Publish release."
 if (-not $SinAbrir) {
   Start-Process "https://github.com/$Repo/releases/new?tag=v$v&title=RDR1-Coop%20$v"
   Start-Process explorer.exe "/select,`"$raiz\$zip`""

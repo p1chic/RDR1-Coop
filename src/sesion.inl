@@ -27,7 +27,7 @@
         g_pantalla.Mando(menu_.Abierto());
         Nombres();
         Carteles(GetTickCount());
-        if (!avisoVersion_ && !actualizar_.Nueva().empty()) avisoVersion_ = true, menu_.Aviso(F("Hay una versión nueva: {}", actualizar_.Nueva()));
+        if (!avisoVersion_ && !actualizar_.Nueva().empty()) avisoVersion_ = true, menu_.Aviso(F(actualizar_.Puesta() ? "Versión {} instalada: se usará al volver a abrir el juego" : "Hay una versión nueva: {}", actualizar_.Nueva()));
         menu_.undead = undead_;
         menu_.Tick(g_pantalla, [this](Menu& m) { Principal(m); });
     }
@@ -159,7 +159,14 @@
             FilaPersonaje(),
             FilaIdioma(),
         };
-        if (std::string v = actualizar_.Nueva(); !v.empty()) m.filas.push_back(Boton(F("Hay una versión nueva: {}", v), [this] { actualizar_.Abrir(); }, true, T("abrir la página")));
+        auto cambia = [](int) {
+            g_cfg.actualizar = !g_cfg.actualizar;
+            WritePrivateProfileStringA("coop", "actualizar", g_cfg.actualizar ? "1" : "0", g_cfg.ruta);
+        };
+        if (!actualizar_.Repo().empty()) m.filas.push_back({T("Actualizar el mod solo"), g_cfg.actualizar ? T("Sí") : T("No"), [cambia] { cambia(1); }, cambia, true});
+        std::string v = actualizar_.Nueva();
+        if (actualizar_.Puesta()) m.filas.push_back(Dato(F("Versión {} instalada: reabre el juego", v)));
+        else if (!v.empty()) m.filas.push_back(Boton(F("Hay una versión nueva: {}", v), [this] { actualizar_.Abrir(); }, true, T("abrir la página")));
         if (sala_.fase != Sala::FUERA) {
             m.filas.push_back(Boton(T("Cancelar"), [this] { Dejar(); }));
             m.nota = sala_.fase == Sala::CREANDO ? T("Creando la partida...") : T("Entrando en la partida...");
