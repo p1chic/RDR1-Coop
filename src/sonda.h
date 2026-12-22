@@ -50,6 +50,12 @@ struct Visto {  // lo ultimo que ha hecho la historia; lo consume el cooperativo
     char nombre[40]{}, clave[160]{};
 };
 inline Visto g_visto;
+inline bool g_propio = false;  // lo esta llamando el mod: no es la historia
+inline bool g_callar = false;  // invitado con el anfitrion en mision: mandan sus objetivos, no los de esta partida
+struct Propio {
+    Propio() { g_propio = true; }
+    ~Propio() { g_propio = false; }
+};
 inline bool EsMision(const char* s) { return strstr(s, "/missions/") || strstr(s, "/Missions/") || strstr(s, "/mission/"); }
 
 inline bool CopiarTexto(const CtxNativa* c, int arg, char* out, int n) {
@@ -97,6 +103,8 @@ inline void Marcar(int i, CtxNativa* c) {
 }
 inline void Entra(int i, CtxNativa* c) {
     Punto& p = g_puntos[i];
+    if (g_propio) return p.original(c);
+    if (g_callar && (i == 3 || i == 4)) return;
     if (p.que == MARCA) return Marcar(i, c);
     char t[200];
     bool ok = p.que == TEXTO && CopiarTexto(c, p.arg, t, sizeof t);

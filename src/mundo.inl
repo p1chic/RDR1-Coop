@@ -282,6 +282,20 @@
             v.marcas[quedan++] = q;
             if (m.n < MAX_MARCAS) m.m[m.n++] = {std::clamp(Nat(N::GET_BLIP_ICON, q.blip), 0, 1000), {q.x, q.y, q.z}};
         }
+        // y lo que tenga puesto el juego: quien da misiones y objetivos sobre objetos
+        mapa::Punto pts[mapa::MAX];
+        int np = mapa::Leer(pts, mapa::MAX);
+        for (int i = 0; i < np && m.n < MAX_MARCAS; ++i) {
+            const auto& p = pts[i];
+            bool historia = mapa::Historia(p.icono), objetivo = v.enMision && p.icono >= mapa::OBJETIVO && p.icono <= mapa::OBJETIVO_FIN;
+            if (!historia && !objetivo) continue;
+            if (std::any_of(v.marcas, v.marcas + quedan, [&](const auto& q) { return q.blip == p.blip; })) continue;
+            // un objetivo que es una persona ya viaja con ella
+            if (objetivo && std::any_of(seres_.begin(), seres_.end(), [&](const Ser& s) { return s.a == p.actor; })) continue;
+            Vec3 donde = p.actor && juego::Valido(p.actor) ? juego::Pos(p.actor) : p.pos;
+            if (!donde.x && !donde.z) continue;
+            m.m[m.n++] = {p.icono, donde};
+        }
         v.nMarcas = quedan;
         if (!memcmp(&m, &marcas_, sizeof m) && ahora - marcas_t_ < 3000) return;
         marcas_ = m;
@@ -293,13 +307,25 @@
     std::vector<int> blips_;
     Marcas puestas_{};
     void AlMarcas(const Marcas& m) override {
+        if (!MismoModo()) return QuitarMarcas();
         if (!memcmp(&m, &puestas_, sizeof m)) return;
+        sonda::Propio propio;
+        bool iguales = m.n == puestas_.n && (int)blips_.size() == m.n;
+        for (int i = 0; iguales && i < m.n; ++i) iguales = m.m[i].icono == puestas_.m[i].icono;
+        if (iguales) {  // solo se han movido: sin quitarlos, para que no parpadeen
+            for (int i = 0; i < m.n; ++i) {
+                if (!memcmp(&m.m[i], &puestas_.m[i], sizeof m.m[i]) || !Nat(N::IS_BLIP_VALID, blips_[i])) continue;
+                juego::Vector p(m.m[i].pos);
+                Nat(N::SET_BLIP_POS, blips_[i], p.Ptr());
+            }
+            puestas_ = m;
+            return;
+        }
         QuitarMarcas();
-        if (!conMundo_ && !misionAnf_.activa) return;
         puestas_ = m;
         for (int i = 0; i < m.n; ++i) {
             juego::Vector p(m.m[i].pos);
-            int b = Nat(N::ADD_BLIP_FOR_COORD, p.Ptr(), m.m[i].icono, 0.f, 1, 0);
+            int b = Nat(N::ADD_BLIP_FOR_COORD, p.Ptr(), mapa::Vale(m.m[i].icono) ? m.m[i].icono : (int)mapa::OBJETIVO, 0.f, 1, 0);
             if (b > 0) blips_.push_back(b);
         }
         Log("marcadores de mision: %d", (int)blips_.size());
@@ -308,6 +334,62 @@
         for (int b : blips_) if (Nat(N::IS_BLIP_VALID, b)) Nat(N::REMOVE_BLIP, b);
         blips_.clear();
         puestas_ = {};
+    }
+    bool MismoModo() const { return !!mundo_.undead == undead_; }
+    // Las misiones que valen son las del anfitrion: quien las da en esta partida no sale en el mapa mientras dure
+    std::vector<int> ocultos_;
+    uint32_t ocultar_t_ = 0;
+    void OcultarHistoria(uint32_t ahora) {
+        if (!MismoModo()) return MostrarHistoria();
+        if (ahora - ocultar_t_ < 500) return;
+        ocultar_t_ = ahora;
+        mapa::Punto pts[mapa::MAX];
+        int np = mapa::Leer(pts, mapa::MAX);
+        for (int i = 0; i < np; ++i) {
+            int b = pts[i].blip;
+            if (!mapa::Historia(pts[i].icono) || std::find(blips_.begin(), blips_.end(), b) != blips_.end()) continue;
+            Nat(N::SET_BLIP_VISIBLE, b, 0);
+            if (std::find(ocultos_.begin(), ocultos_.end(), b) == ocultos_.end()) ocultos_.push_back(b);
+        }
+    }
+    void MostrarHistoria() {
+        for (int b : ocultos_) if (Nat(N::IS_BLIP_VALID, b)) Nat(N::SET_BLIP_VISIBLE, b, 1);
+        ocultos_.clear();
+    }
+    // ---- Companeros en el mapa: a cualquier distancia, aunque aqui no tengan cuerpo ----
+    int punto_[MAX_JUGADORES]{}, puntoColor_[MAX_JUGADORES]{};
+    uint32_t punto_t_[MAX_JUGADORES]{};
+    char puntoNombre_[MAX_JUGADORES][48]{};
+    void Puntos(uint32_t ahora) {
+        sonda::Propio propio;
+        static const float COLOR[][3] = {{0.95f, 0.8f, 0.25f}, {0.35f, 0.7f, 1.f}, {0.4f, 0.9f, 0.4f}, {1.f, 0.55f, 0.95f}, {1.f, 0.15f, 0.1f}};
+        bool con = enRed_ && red_.Conectado();
+        for (int i = 0; i < MAX_JUGADORES; ++i) {
+            const Estado* e = fantasma_ || (con && i != red_.Yo() && red_.Activo(i)) ? comp_[i].Reciente(ahora) : nullptr;
+            int& b = punto_[i];
+            if (!e || !!(e->flags & F_UNDEAD) != undead_) {
+                if (b > 0 && Nat(N::IS_BLIP_VALID, b)) Nat(N::REMOVE_BLIP, b);
+                b = 0;
+                continue;
+            }
+            juego::Vector p(comp_[i].Vivo() && juego::Valido(comp_[i].Cuerpo()) ? juego::Pos(comp_[i].Cuerpo()) : e->pos);
+            if (b > 0 && Nat(N::IS_BLIP_VALID, b)) Nat(N::SET_BLIP_POS, b, p.Ptr());
+            else {
+                if (b < 0 && ahora - punto_t_[i] < 1000) continue;
+                punto_t_[i] = ahora;
+                b = Nat(N::ADD_BLIP_FOR_COORD, p.Ptr(), (int)mapa::AMIGO, 0.f, 1, 0);
+                Log("mapa: punto del jugador %d -> %d", i, b);
+                if (b <= 0) {
+                    b = -1;
+                    continue;
+                }
+                puntoColor_[i] = -1;
+                strncpy_s(puntoNombre_[i], red_.nombres[i].c_str(), _TRUNCATE);
+                if (puntoNombre_[i][0]) Nat(N::SET_BLIP_NAME, b, (const void*)puntoNombre_[i]);
+            }
+            int q = e->flags & F_CAIDO ? 4 : i;  // caido: en rojo, para ir a levantarlo
+            if (q != puntoColor_[i]) puntoColor_[i] = q, Nat(N::SET_BLIP_COLOR, b, COLOR[q][0], COLOR[q][1], COLOR[q][2], 1.f);
+        }
     }
     // En que carro compartido voy y en que asiento, para contarlo a los demas
     void MiCarro(juego::Actor yo, Estado& e) {
@@ -377,11 +459,29 @@
             if (a != yo && juego::Valido(a) && !Nuestro(a) && Nat(N::GET_ACTOR_ENUM, a) == modelo && Len(juego::Pos(a) - p) < 4) return true;
         return false;
     }
+    int ambiente_ = -1;
+    uint32_t censo_t_ = 0;
+    void Censo(uint32_t ahora) {  // en el registro: que modelos hay y si son de este juego o copias del anfitrion
+        if (ahora - censo_t_ < 30000) return;
+        censo_t_ = ahora;
+        Enumerar();
+        std::map<int, int> mios, copias;
+        for (juego::Actor a : todos_)
+            if (a > 0 && juego::Valido(a) && !EsCompanero(a)) ++(Nuestro(a) ? copias : mios)[Nat(N::GET_ACTOR_ENUM, a)];
+        auto lista = [](const std::map<int, int>& m) {
+            std::string s;
+            for (auto& [k, n] : m) if (s.size() < 300) s += std::to_string(k) + "x" + std::to_string(n) + " ";
+            return s;
+        };
+        Log("censo (modelo x cuantos): gente del juego=%d | propios: %s| copias: %s", mapa::Ambiente(), lista(mios).c_str(), lista(copias).c_str());
+    }
     void CambiarMundo(bool si) {
         if (si == conMundo_) return;
         conMundo_ = si;
-        Log("mundo compartido: %d", si);
-        Nat(N::ENABLE_AMBIENT_SPAWNING, si ? 0 : 1);
+        if (si) ambiente_ = mapa::Ambiente();
+        Log("mundo compartido: %d (gente del juego: %d)", si, ambiente_);
+        // al acabar se deja como lo tenia el juego: en Undead Nightmare encenderla sin mas llenaba de vecinos los pueblos
+        Nat(N::ENABLE_AMBIENT_SPAWNING, si ? 0 : ambiente_ < 0 ? (int)!undead_ : ambiente_);
         if (si) return (void)Nat(N::DESTROY_AMBIENT_ACTORS_IF_POSSIBLE);
         for (auto& c : gente_) c.Soltar();
         omitidos_.clear();
@@ -391,6 +491,13 @@
         bandos_.clear();
     }
     void MundoInvitado(uint32_t ahora, juego::Actor yo, Vec3 miPos) {
+        OcultarHistoria(ahora);
+        if (auto& v = sonda::g_visto; v.mision) {  // ha pisado el inicio de una mision de su propia partida
+            guionMision_ = v.mision;
+            v.mision = 0;
+            Log("mision propia en casa ajena: %s", v.nombre);
+            if (MismoModo()) menu_.Aviso(T("Has empezado una misión de tu partida, no la del anfitrión"));
+        }
         const Estado* h = comp_[0].Ultimo(ahora);
         bool mismo = h && !!(h->flags & F_UNDEAD) == undead_;
         float d = h ? Len(h->pos - miPos) : 0;
@@ -403,6 +510,7 @@
         CambiarMundo(mismo && d < (conMundo_ ? 200.f : 160.f));
         if (conMundo_ && ahora - limpieza_ > 500) {
             limpieza_ = ahora;
+            if (mapa::Ambiente() == 1) ambiente_ = 1;
             Nat(N::ENABLE_AMBIENT_SPAWNING, 0);  // algun script puede volver a encenderlo
             Enumerar();
             for (juego::Actor a : todos_)  // enemigos que solo existirian en este juego
@@ -478,7 +586,14 @@
     char textoObj_[160]{};
     unsigned quitados_ = 0;
     void AlMision(const Mision& m) override {
+        if (!MismoModo()) return (void)(misionAnf_ = {});
+        if (m.activa != misionAnf_.activa) {
+            std::string anf = red_.nombres[0].empty() ? T("El anfitrión") : red_.nombres[0];
+            menu_.Aviso(F(m.activa ? "{} ha empezado una misión" : "La misión de {} ha terminado", anf));
+            Log("mision del anfitrion: %s", m.activa ? m.nombre : "fin");
+        }
         if (m.numero != misionAnf_.numero || m.activa != misionAnf_.activa) {
+            sonda::Propio propio;
             // Lo imprime este juego, en su idioma y con su aspecto. Los punteros de icono y sonido no viajan.
             if (m.clave[0]) {
                 strncpy_s(textoObj_, m.clave, _TRUNCATE);
@@ -506,14 +621,12 @@
         }
         if (!t.empty()) menu_.Cartel(g_pantalla, t);
     }
+    uint32_t avisoNombre_ = 0;
     void Nombres() {  // el nombre de cada companero sobre su cabeza
         if (!g_cfg.nombres || !enRed_ || cine_ == 1) return;
-        int cam = Nat(N::GET_GAME_CAMERA);
-        if (cam <= 0) return;
-        juego::Vector cp, cd;
-        Nat(N::GET_CAMERA_POSITION, cam, cp.Ptr());
-        Nat(N::GET_CAMERA_DIRECTION, cam, cd.Ptr());
-        Vec3 ojo = cp.Salida(), dir = cd.Salida();
+        juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
+        Vec3 ojo, dir;
+        if (!juego::Valido(yo) || !juego::Camara(yo, ojo, dir)) return;
         for (int i = 0; i < MAX_JUGADORES; ++i) {
             if (!comp_[i].Vivo() || red_.nombres[i].empty()) continue;
             Vec3 p = juego::Pos(comp_[i].Cuerpo()) + Vec3{0, comp_[i].Montado() ? 2.9f : 2.1f, 0}, d = p - ojo;
@@ -522,6 +635,10 @@
             juego::Vector v(p);
             alignas(16) float x[4]{}, y[4]{};
             Nat(N::_TRANSFORM_WORLD_TO_SCREEN, v.Ptr(), (const void*)x, (const void*)y);
+            if (GetTickCount() - avisoNombre_ > 30000) {  // para saber por el registro si sale y donde
+                avisoNombre_ = GetTickCount();
+                Log("nombres: jugador %d a %.1f m, pantalla %.3f %.3f, sentido de la camara %d", i, lejos, x[0], y[0], juego::g_sentidoCam);
+            }
             if (!(x[0] > 0.02f && x[0] < 0.98f && y[0] > 0.03f && y[0] < 0.95f)) continue;
             std::string t = red_.nombres[i];
             if (lejos > 25) t += "  " + std::to_string((int)lejos) + " m";
@@ -530,6 +647,13 @@
     }
     void SoltarMundo() {  // al salir de la partida todo vuelve a como estaba
         QuitarMarcas();
+        MostrarHistoria();
+        for (int& b : punto_) {
+            if (b > 0 && Nat(N::IS_BLIP_VALID, b)) Nat(N::REMOVE_BLIP, b);
+            b = 0;
+        }
+        if (misionAnf_.activa) Nat(N::HUD_CLEAR_OBJECTIVE);  // era de la partida del anfitrion
+        sonda::g_callar = false;
         CambiarMundo(false);
         if (escala_ >= 0) {
             juego::Actor q = Nat(N::GET_PLAYER_ACTOR, -1);

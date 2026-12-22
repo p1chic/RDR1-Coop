@@ -48,7 +48,7 @@ $ps = foreach ($c in $casos) {
   $env:API_SHA = $env:API_TAM = $null; Remove-Item "$d\RDR1Coop.anterior","$d\RDR1Coop.nueva","$d\nuevo.bin" -ErrorAction SilentlyContinue
   if ($c[0] -like 'A_*') {
     $lat = [Text.Encoding]::GetEncoding(28591); $x = $lat.GetString([IO.File]::ReadAllBytes("$d\RDR1Coop.asi"))
-    if ($c[0] -ne 'A_version') { $x = $x -replace 'RDR1COOP_VERSION=\d\.\d\.\d;', 'RDR1COOP_VERSION=9.9.0;' }
+    if ($c[0] -ne 'A_version') { $x = $x -replace 'RDR1COOP_VERSION=\d+\.\d+\.\d+;', 'RDR1COOP_VERSION=9.9.0;' }
     [IO.File]::WriteAllBytes("$d\nuevo.bin", $lat.GetBytes($x)); $env:API_TAM = [string]$x.Length
     $env:API_SHA = (Get-FileHash "$d\nuevo.bin").Hash.ToLower()
     if ($c[0] -eq 'A_huella') { $env:API_SHA = 'ab' * 32 }

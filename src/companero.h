@@ -2,6 +2,7 @@
 #pragma once
 #include "juego.h"
 #include "log.h"
+#include "mapa.h"
 #include "personajes.h"
 #include <algorithm>
 #include <vector>
@@ -10,6 +11,9 @@ class Companero {
     Interpolador buf_;
     juego::Actor actor_ = 0, caballo_ = 0;
     int id_ = 0, modelo_ = -1, montura_ = -1, arma_ = -1;
+    uint32_t ajuste_ = 0, apunta_ = 0;
+    bool agachado_ = false;
+    Vec3 rumboOrden_{};
     uint32_t orden_ = 0, disparo_ = 0, espera_ = 0, tp_ = 0, amigo_ = 0;
     bool quieto_ = false, tira_ = false, caido_ = false;
     int hostil_ = 0, malo_ = -1;  // malo_: modelo que este juego no consigue cargar
@@ -58,6 +62,8 @@ public:
     Vec3 Donde() const { return ult_.pos; }
     bool Caido() const { return ult_.flags & F_CAIDO; }
     const Estado* Ultimo(uint32_t ahora) const { return !buf_.Vacio() && (int32_t)(ahora - buf_.Ultimo()) < (npc_ ? 1500 : 3000) ? &ult_ : nullptr; }
+    // Para el mapa vale una posicion algo mas vieja: quien esta cargando sigue estando donde estaba
+    const Estado* Reciente(uint32_t ahora) const { return !buf_.Vacio() && (int32_t)(ahora - buf_.Ultimo()) < 30000 ? &ult_ : nullptr; }
     // Dano que ha recibido aqui el cuerpo de un companero desde la ultima vez, y de quien
     float Golpes(juego::Actor& autor) {
         autor = 0;
@@ -115,6 +121,8 @@ public:
         arma_ = montura_ = -1;
         muerto_ = false;
         letal_ = 0;
+        agachado_ = false;
+        ajuste_ = apunta_ = orden_ = 0;
     }
 
     // enCarro: el carro de este juego en el que debe ir sentado, o 0
@@ -204,6 +212,7 @@ private:
         }
         modelo_ = e.modelo;
         quieto_ = caido_ = false;
+        if (!carro) Nat(N::AI_SET_NAV_PATHFINDING_ENABLED, actor_, 0);  // la ruta ya la ha elegido su jugador: siempre en linea recta
         if (npc_) return CrearPersonaje();
         int mio = Nat(N::GET_ACTOR_FACTION, yo);
         Nat(N::SET_ACTOR_FACTION, actor_, mio);
@@ -219,7 +228,6 @@ private:
         if (vulnerable_) Resistir();
         else Nat(N::SET_ACTOR_INVULNERABILITY, actor_, 1);  // el dano lo decide el anfitrion
         Nat(N::TASK_CLEAR, actor_);
-        Nat(N::ADD_BLIP_FOR_ACTOR, actor_, 1, 0.f, 1, 0);
         Log("companero %d: creado, actor=%d modelo=%d bando=%d relacion=%d", id_, actor_, modelo_, mio, antes);
         return true;
     }
@@ -233,7 +241,7 @@ private:
         if (q == marca_) return;
         if (blip_ > 0 && Nat(N::IS_BLIP_VALID, blip_)) Nat(N::REMOVE_BLIP, blip_);
         marca_ = q;
-        blip_ = q ? Nat(N::ADD_BLIP_FOR_ACTOR, actor_, 1, 0.f, 1, 0) : 0;
+        blip_ = q ? Nat(N::ADD_BLIP_FOR_ACTOR, actor_, q == 1 ? mapa::ENEMIGO : mapa::OBJETIVO, 0.f, 1, 0) : 0;
         if (blip_ > 0) Nat(N::SET_BLIP_COLOR, blip_, q == 1 ? 0.85f : 0.95f, q == 1 ? 0.1f : 0.75f, q == 1 ? 0.08f : 0.2f, 1.f);
     }
     // Un carro no tiene quien lo conduzca aqui: se lleva a su sitio en cada fotograma
@@ -254,7 +262,7 @@ private:
             if (tiros_.empty()) tiro = 0;
         }
         error = Len(m.e.pos - juego::Pos(actor_));
-        if (error > 0.05f || fabsf(DifAngulo(m.e.rumbo, Nat<float>(N::GET_HEADING, actor_))) > 0.5f) juego::Teleportar(actor_, m.e.pos, m.e.rumbo);
+        if (error > 0.05f || fabsf(DifAngulo(m.e.rumbo, Nat<float>(N::GET_HEADING, actor_))) > 0.5f) error > 8 ? juego::Teleportar(actor_, m.e.pos, m.e.rumbo) : juego::Recolocar(actor_, m.e.pos, m.e.rumbo);
         orden_ = ahora;
     }
     bool CrearPersonaje() {
@@ -298,20 +306,42 @@ private:
         Nat(N::GIVE_WEAPON_TO_ACTOR, actor_, arma_, 999.f, 1, 1);
     }
 
+    // Lleva el cuerpo a donde esta su jugador. Dos cosas a la vez: el personaje anda solo a la velocidad exacta (de ahi sale
+    // la animacion) y lo que aun se desvie se corrige un poco en cada fotograma, sin saltos.
     void Mover(const Muestra& m, uint32_t ahora, Vec3 miPos) {
         bool montado = montura_ >= 0 && caballo_;
+        juego::Actor cuerpo = montado ? caballo_ : actor_;
         Vec3 p = juego::Pos(actor_);
         Vec3 d = m.e.pos - p;
         float plano = sqrtf(d.x * d.x + d.z * d.z), v = Len(m.vel);
+        float rumbo = Nat<float>(N::GET_HEADING, cuerpo), giro = DifAngulo(m.e.rumbo, rumbo);
         error = Len(d);
         if (error > errorMax) errorMax = error;
-        if (error > (montado ? 12.f : 6.f) + v * 0.5f && ahora - tp_ > 1000) {
-            juego::Teleportar(montado ? caballo_ : actor_, m.e.pos, m.e.rumbo);
+        if (error > (montado ? 15.f : 10.f) + v * 0.5f && ahora - tp_ > 1000) {  // aparicion, carga o viaje: aqui si, de golpe
+            juego::Teleportar(cuerpo, montado ? juego::Pos(caballo_) + d : m.e.pos, m.e.rumbo);
             tp_ = ahora;
             ++saltos;
             orden_ = 0;
             quieto_ = false;
             return;
+        }
+        uint32_t paso = npc_ ? 45 : 0;  // hay hasta 42 copias: a esas les basta con 20 veces por segundo
+        if (!ajuste_) ajuste_ = ahora;
+        if (ahora - ajuste_ > paso) {
+            float dt = (std::min)(ahora - ajuste_, 100u) / 1000.f, k = 1 - expf(-dt * 7);
+            ajuste_ = ahora;
+            bool alto = fabsf(d.y) > 0.35f;  // desniveles pequenyos: que pise el suelo de este juego
+            if (plano > 0.1f || alto || fabsf(giro) > 6) {
+                float corr = plano * k, tope = (v * 0.6f + 6) * dt;
+                float q = corr > tope ? k * tope / corr : k;
+                Vec3 c = juego::Pos(cuerpo) + Vec3{d.x * q, alto ? d.y * k : 0, d.z * q};
+                juego::Recolocar(cuerpo, c, rumbo + giro * k);
+            }
+        }
+        if (!montado && !!(m.e.flags & F_AGACHADO) != agachado_) {
+            agachado_ = !agachado_;
+            if (agachado_) Nat(N::TASK_OVERRIDE_SET_POSTURE, actor_, 1);
+            else Nat(N::TASK_OVERRIDE_CLEAR_POSTURE, actor_);
         }
         float l = Len(m.e.mira);
         Vec3 mira = l < 0.5f ? Vec3{} : m.e.mira * (1 / l), blanco = m.e.pos + mira * 40.f;
@@ -325,19 +355,35 @@ private:
             return;
         }
         if (ahora - disparo_ < 450) return;  // que termine el gesto
-        if (v < 0.3f && plano < 0.8f) {
-            if (!quieto_) {
-                Nat(N::TASK_STAND_STILL, actor_, -1.f, 0, 0);
-                quieto_ = true;
-            }
-            if (!montado && fabsf(DifAngulo(m.e.rumbo, Nat<float>(N::GET_HEADING, actor_))) > 12)
-                Nat(N::SET_ACTOR_HEADING, actor_, m.e.rumbo, 1);
+        if ((m.e.flags & F_APUNTA) && l >= 0.5f && v < 1.2f) {
+            if (ahora - apunta_ < 400) return;
+            apunta_ = ahora;
+            juego::ApuntarA(actor_, blanco + Vec3{0, 1.5f, 0}, 0.8f);
+            quieto_ = false;
+            orden_ = 0;
             return;
         }
-        if (orden_ && ahora - orden_ < 150) return;
+        if (v < 0.3f && plano < 0.8f) {
+            if (!quieto_) {
+                Nat(N::TASK_OVERRIDE_CLEAR_MOVETYPE, actor_);
+                Nat(N::TASK_STAND_STILL, actor_, -1.f, 0, 0);
+                quieto_ = true;
+                orden_ = 0;
+            }
+            return;
+        }
+        // hacia donde va: su velocidad y, si se ha quedado atras, tambien el sitio donde esta
+        float ritmo = v + plano * 0.5f;
+        if (!montado) Nat(N::TASK_OVERRIDE_SET_MOVESPEED_ABSOLUTE, actor_, ritmo);
+        Vec3 meta = m.e.pos + m.vel * 1.5f, h = meta - p;
+        float lh = sqrtf(h.x * h.x + h.z * h.z) + 0.001f;
+        h = {h.x / lh, 0, h.z / lh};
+        // repetir la orden cada poco reinicia el paso: solo si cambia de direccion o la meta queda cerca
+        bool gira = h.x * rumboOrden_.x + h.z * rumboOrden_.z < 0.985f;
+        if (orden_ && ahora - orden_ < (gira ? 100u : 600u)) return;
         orden_ = ahora;
+        rumboOrden_ = h;
         quieto_ = false;
-        // apunta por delante para que no frene al llegar; la velocidad extra recupera el retraso
-        juego::IrA(actor_, m.e.pos + m.vel * 0.7f, Marcha(v + plano * 0.6f, montado));
+        juego::IrA(actor_, meta, Marcha(ritmo, montado));
     }
 };

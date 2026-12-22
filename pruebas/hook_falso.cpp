@@ -10,12 +10,12 @@
 #pragma comment(lib, "user32.lib")
 #define X __declspec(dllexport)
 using Main = void (*)();
-struct A { bool vivo; int modelo, monta; float p[3], r, dest[3], v; bool enemigo, puede; int sustos; float vida = 100, max = 100; int bando = 0, atac = 0; bool inv = false; std::string nom; bool npc = false; DWORD mu = 0; int en = 0, as = 0, tira = 0; };
+struct A { bool vivo; int modelo, monta; float p[3], r, dest[3], v; bool enemigo, puede; int sustos; float vida = 100, max = 100; int bando = 0, atac = 0; bool inv = false; std::string nom; bool npc = false; DWORD mu = 0; int en = 0, as = 0, tira = 0; float ve = 0; };
 static Main g_main;
 static A g_a[128];
 static int g_mundo, g_heridas, g_hechas, g_matados, g_objetivos, g_ambiente = 1, g_puestaMal; static bool g_script; static std::string g_obj; static float g_minVida = 100;
 #define NA 128
-static int g_blips[64], g_marcas, g_maxMarcas, g_marcados, g_sentados, g_tiros; static float g_marcaX, g_peorCarro; static bool g_marcaAnf;
+static int g_blips[64], g_marcas, g_maxMarcas, g_marcados, g_sentados, g_tiros; static int g_reinicios, g_posturas; static int g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado; static bool g_oculto; static float g_px[64]; static float g_marcaX, g_peorCarro; static bool g_marcaAnf;
 extern "C" X WORD FakeMando = 0;  // lo lee el xinput1_4 falso
 static void Cam(float* c, float* d);
 static std::string g_mods; static std::string Modelos() { return g_mods; }
@@ -155,6 +155,13 @@ static void Carros(float s, float dt) {
     }
     g_sentados = max(g_sentados, sent); g_tiros = max(g_tiros, tiran);
 }
+// Puntos del mapa que "ya tiene" el juego: 1 = el anfitrion, con quien da una mision; 2 = el invitado, con otro suyo
+struct PuntoFalso { int blip, icono, actor; float p[3]; };
+extern "C" X int PruebaMapa(PuntoFalso* o, int) {
+    if (g_mundo == 1) { o[0] = {61, 304, 0, {500, 5, 600}}; return 1; }
+    if (g_mundo == 2) { o[0] = {60, 305, 0, {-300, 5, 20}}; return 1; }
+    return 0;
+}
 X int worldGetAllActors(int* o, int max) { int n = 0; for (int i = 1; i < NA && n < max; ++i) if (g_a[i].vivo) o[n++] = i; return n; }
 // Lo que pasa solo en el mundo falso: el jugador 2 dispara a copias y los bandidos del anfitrion a los companeros
 static void Vida(float s) {
@@ -184,7 +191,7 @@ static void Vida(float s) {
     }
 }
 extern "C" X bool FakeRegistered() { return g_main != nullptr; }
-extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, Modelos().c_str()); }
+extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, Modelos().c_str()); }
 X void scriptRegister(HMODULE, Main m) { g_main = m; }
 X void scriptWait(DWORD) {
     Sleep(8);
@@ -219,7 +226,7 @@ X void scriptWait(DWORD) {
         float d[3], l = 0;
         for (int k = 0; k < 3; ++k) d[k] = g_a[i].dest[k] - g_a[i].p[k], l += d[k] * d[k];
         l = sqrtf(l);
-        float a = g_a[i].v * dt;
+        float a = (g_a[i].ve > 0 ? g_a[i].ve : g_a[i].v) * dt;
         if (l > 0.01f) for (int k = 0; k < 3; ++k) g_a[i].p[k] += d[k] * (a < l ? a / l : 1);
     }
 }
@@ -254,6 +261,7 @@ X uint64_t* nativeCall() {
         case N::ACTOR_GET_WEAPON_AMMO: Ret(g_mun); break;
         case N::GET_ACTOR_ENUM: g_ret = a ? a->modelo : -1; break;
         case N::GET_WEAPON_IN_HAND: g_ret = 5; break;
+        case N::IS_ACTOR_CROUCHING: { DWORD s = GetTickCount() - g_t0; g_ret = s > 9500 && s < 10500; break; }
         case N::IS_ACTOR_SHOOTING: { DWORD s = GetTickCount() - g_t0; g_ret = (s > 7000 && s < 7600) || GetTickCount() - g_tira < 100; break; }
         case N::FIND_NAMED_LAYOUT: case N::CREATE_LAYOUT: case N::IS_LAYOUTREF_VALID: g_ret = 9; break;
         case N::STREAMING_REQUEST_ACTOR: if (!g_pedidos[(int)g_args[0]]) g_pedidos[(int)g_args[0]] = (int)GetTickCount(); break;
@@ -268,7 +276,10 @@ X uint64_t* nativeCall() {
             }
             break;
         case N::DESTROY_ACTOR: if (a) a->vivo = false, ++g_borrados; break;
-        case N::TELEPORT_ACTOR_WITH_HEADING: if (a) memcpy(a->p, &g_args[1], 8), a->p[2] = F(2), a->r = F(3), a->v = 0; break;
+        case N::TELEPORT_ACTOR_WITH_HEADING: if (a) memcpy(a->p, &g_args[1], 8), a->p[2] = F(2), a->r = F(3), a->v = g_args[4] ? 0 : a->v, g_reinicios += (int)g_args[4]; break;
+        case N::TASK_OVERRIDE_SET_MOVESPEED_ABSOLUTE: if (a && a->v > 0) a->ve = F(1); break;
+        case N::TASK_OVERRIDE_CLEAR_MOVETYPE: if (a) a->ve = 0; break;
+        case N::TASK_OVERRIDE_SET_POSTURE: ++g_posturas; break;
         case N::SET_ACTOR_HEADING: if (a) a->r = F(1); break;
         case N::TASK_GO_TO_COORD: if (a) memcpy(a->dest, (void*)g_args[1], 12), a->v = marcha[(int)g_args[2]], Vuelta(1, a->dest[0], a->dest[1], a->dest[2]); break;
         case N::TASK_STAND_STILL: if (a) a->v = 0; break;
@@ -293,22 +304,27 @@ X uint64_t* nativeCall() {
         case N::SET_ACTOR_IN_VEHICLE: if (a && Ac(1)) a->en = (int)g_args[1], a->as = (int)g_args[2]; else ++g_puestaMal; break;
         case N::IS_ACTOR_INSIDE_VEHICLE: g_ret = a && a->en; break;
         case N::GET_BLIP_ON_ACTOR: g_ret = g_mundo == 1 && g_args[0] == 112 ? 43 : 0; break;
-        case N::GET_BLIP_ICON: g_ret = 5; break;
-        case N::IS_BLIP_VALID: { int b = (int)g_args[0]; g_ret = b == 42 ? g_marcaAnf : b == 43 ? 1 : b > 0 && b < 42 && g_blips[b]; break; }
+        case N::GET_BLIP_ICON: g_ret = 330; break;
+        case N::IS_BLIP_VALID: { int b = (int)g_args[0]; g_ret = b == 60 ? 1 : b == 42 ? g_marcaAnf : b == 43 ? 1 : b > 0 && b < 42 && g_blips[b]; break; }
         case N::ADD_BLIP_FOR_COORD: case N::ADD_BLIP_FOR_ACTOR: {
             bool punto = g_hash == N::ADD_BLIP_FOR_COORD;
-            if (punto) { float v[3]; memcpy(v, (void*)g_args[0], 12); g_marcaX = v[0]; Vuelta(0, v[0], v[1], v[2]); if (g_args[1] != 5) ++g_puestaMal; }
+            if (punto) { float v[3]; memcpy(v, (void*)g_args[0], 12); Vuelta(0, v[0], v[1], v[2]);
+                if (g_args[1] == 325) { for (int i = 1; i < 42; ++i) if (!g_blips[i]) { g_blips[i] = 3; g_px[i] = v[0]; g_ret = i; ++g_puntos; g_maxPuntos = max(g_maxPuntos, g_puntos); break; } break; }
+                if (g_args[1] == 304) ++g_historia; else g_marcaX = v[0];
+                if (g_args[1] != 330 && g_args[1] != 304) ++g_puestaMal; }
             else if (a && a->modelo == 401) ++g_marcados;
             for (int i = 1; i < 42; ++i) if (!g_blips[i]) { g_blips[i] = punto ? 1 : 2; g_ret = i; if (punto) ++g_marcas, g_maxMarcas = max(g_maxMarcas, g_marcas); break; }
             break; }
-        case N::REMOVE_BLIP: { int b = (int)g_args[0]; if (b > 0 && b < 42) { if (g_blips[b] == 1) --g_marcas; g_blips[b] = 0; } break; }
+        case N::SET_BLIP_POS: { float v[3]; memcpy(v, (void*)g_args[1], 12); Vuelta(1, v[0], v[1], v[2]); int b = (int)g_args[0]; if (b <= 0 || b >= 42 || !g_blips[b]) ++g_puestaMal; else if (g_blips[b] == 3) { ++g_movidos; if (fabsf(v[0]) > 35 || fabsf(v[2]) > 35) ++g_puestaMal; } else g_marcaX = v[0]; break; }
+        case N::SET_BLIP_VISIBLE: if (g_args[0] != 60) ++g_puestaMal; g_oculto = !g_args[1]; g_ocultado += g_oculto; break;
+        case N::REMOVE_BLIP: { int b = (int)g_args[0]; if (b > 0 && b < 42) { if (g_blips[b] == 1) --g_marcas; if (g_blips[b] == 3) --g_puntos; g_blips[b] = 0; } break; }
         case N::GET_CAMERA_POSITION: { float c[3], d[3]; Cam(c, d); Vuelta(1, c[0], c[1], c[2]); break; }
         case N::_TRANSFORM_WORLD_TO_SCREEN: {
             float c[3], d[3], p[3]; Cam(c, d); memcpy(p, (void*)g_args[0], 12);
             float x = p[0] - c[0], y = p[1] - c[1], z = p[2] - c[2], f = x * d[0] + z * d[2], l = -x * d[2] + z * d[0];
             *(float*)g_args[1] = 0.5f + l / f * 0.62f; *(float*)g_args[2] = 0.45f - y / f * 1.1f; Vuelta(0, p[0], p[1], p[2]); g_ret = 1; break; }
-        case N::GET_GAME_CAMERA: g_ret = 3; break;
-        case N::GET_CAMERA_DIRECTION: Vuelta(1, -sinf(g_w), 0, cosf(g_w)); break;  // mira hacia donde anda
+        case N::GET_GAME_CAMERA: g_ret = (uint32_t)0x90010003; break;  // negativo, como puede salir en el juego
+        case N::GET_CAMERA_DIRECTION: Vuelta(1, sinf(g_w), 0, -cosf(g_w)); break;  // la guarda del reves
         case N::IS_PLAYER_CONTROLLABLE: g_ret = !g_bloqueo; break;
         case N::SET_PLAYER_CONTROL: g_bloqueo = !g_args[1]; break;
         case N::GET_TIME_OF_DAY: g_ret = g_hora; break;

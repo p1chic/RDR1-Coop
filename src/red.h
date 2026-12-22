@@ -13,7 +13,7 @@
 
 constexpr int MAX_JUGADORES = 4;  // 0 = anfitrion
 constexpr uint32_t MAGIA = 0x31434452;  // "RDC1"
-constexpr uint8_t PROTOCOLO = 5;
+constexpr uint8_t PROTOCOLO = 6;
 
 enum Tipo : uint8_t { T_HOLA = 1, T_BIENVENIDA, T_LLENO, T_ESTADO, T_MUNDO, T_ADIOS, T_LISTA, T_CLAVE_MAL, T_EXPULSADO, T_GENTE, T_GOLPE, T_HERIDO, T_LEVANTA, T_MISION, T_MARCAS, T_BALA, T_ABRE };
 

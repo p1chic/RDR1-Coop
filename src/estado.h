@@ -13,7 +13,7 @@ inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}
 inline Vec3 operator*(Vec3 a, float k) { return {a.x * k, a.y * k, a.z * k}; }
 inline float Len(Vec3 a) { return sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); }
 
-enum : uint8_t { F_DISPARA = 1, F_AGACHADO = 2, F_MONTADO = 4, F_UNDEAD = 8, F_MUERTO = 16, F_CAIDO = 32 };
+enum : uint8_t { F_DISPARA = 1, F_AGACHADO = 2, F_MONTADO = 4, F_UNDEAD = 8, F_MUERTO = 16, F_CAIDO = 32, F_APUNTA = 64 };
 
 #pragma pack(push, 1)
 struct Estado {
@@ -157,7 +157,7 @@ struct Mision {
     float tiempo;
     char nombre[40], clave[160];
 };
-constexpr int MAX_MARCAS = 12;
+constexpr int MAX_MARCAS = 24;
 struct Marca {
     int32_t icono;
     Vec3 pos;

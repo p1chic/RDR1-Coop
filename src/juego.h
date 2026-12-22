@@ -58,6 +58,35 @@ inline Vec3 Pos(Actor a) {
 inline void Teleportar(Actor a, Vec3 p, float rumbo) {
     Nat(N::TELEPORT_ACTOR_WITH_HEADING, a, XY{p.x, p.y}, p.z, rumbo, 1, 1, 1);
 }
+// Lo cambia de sitio sin reiniciar su animacion ni su velocidad: para correcciones pequenyas en cada fotograma.
+// (El primer indicador de la nativa es el que lo reinicia todo: en RDR.exe, 0xAD492D.)
+inline void Recolocar(Actor a, Vec3 p, float rumbo) {
+    Nat(N::TELEPORT_ACTOR_WITH_HEADING, a, XY{p.x, p.y}, p.z, rumbo, 0, 0, 0);
+}
+// Donde esta la camara y hacia donde mira. El juego guarda la direccion como tercera fila de su matriz, que apunta hacia
+// atras: el sentido se saca de tu propio personaje, que siempre esta delante. El identificador puede ser negativo.
+inline int g_sentidoCam = 0;
+inline bool Camara(Actor yo, Vec3& ojo, Vec3& dir) {
+    int cam = Nat(N::GET_GAME_CAMERA);
+    if (!cam || cam == -1) return false;
+    Vector p, d;
+    Nat(N::GET_CAMERA_POSITION, cam, p.Ptr());
+    Nat(N::GET_CAMERA_DIRECTION, cam, d.Ptr());
+    ojo = p.Salida();
+    dir = d.Salida();
+    if (!g_sentidoCam) {
+        Vec3 a = Pos(yo) + Vec3{0, 1.2f, 0} - ojo;
+        float l = Len(a), c = a.x * dir.x + a.y * dir.y + a.z * dir.z;
+        if (l < 1 || l > 12 || fabsf(c) < 0.7f * l) return false;  // en una escena o recien cargado: ya se vera
+        g_sentidoCam = c < 0 ? -1 : 1;
+    }
+    dir = dir * (float)g_sentidoCam;
+    return true;
+}
+inline void ApuntarA(Actor a, Vec3 p, float seg) {
+    Vector v(p);
+    Nat(N::TASK_POINT_GUN_AT_COORD, a, v.Ptr(), seg);
+}
 inline void IrA(Actor a, Vec3 p, int marcha) {
     Vector v(p);
     Nat(N::TASK_GO_TO_COORD, a, v.Ptr(), marcha);
@@ -119,14 +148,11 @@ inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     e.arma = (int16_t)(arma >= 0 && arma < 200 ? arma : -1);
     if (Nat(N::IS_ACTOR_SHOOTING, yo)) e.flags |= F_DISPARA;
     if (Nat(N::IS_ACTOR_CROUCHING, yo)) e.flags |= F_AGACHADO;
+    if (Nat(N::IS_PLAYER_WEAPON_ZOOMED, yo)) e.flags |= F_APUNTA;
     if (!Nat(N::IS_ACTOR_ALIVE, yo)) e.flags |= F_MUERTO;
     if (Nat(N::IS_DLC_ZOMBIEPACK_ACTIVE)) e.flags |= F_UNDEAD;
-    int cam = Nat(N::GET_GAME_CAMERA);
-    if (cam && cam != -1) {
-        Vector d;
-        Nat(N::GET_CAMERA_DIRECTION, cam, d.Ptr());
-        e.mira = d.Salida();
-    }
+    Vec3 ojo;
+    Camara(yo, ojo, e.mira);
     return EstadoValido(e);
 }
 }  // namespace juego

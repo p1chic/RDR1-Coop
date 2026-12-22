@@ -7,6 +7,8 @@ Cooperativo para *Red Dead Redemption* (PC, Steam), hasta 4 jugadores, en la his
 
 - Partidas públicas, de amigos o con invitación, por Steam y Discord.
 - Enemigos, daño, caídas, objetivos y marcadores compartidos; más enemigos cuantos más jugadores.
+- Compañeros en el minimapa y con su nombre encima; los invitados ven la misión y los marcadores de quien crea la partida.
+- El menú de pausa no detiene el juego mientras haya otro jugador conectado (se cambia con `menu_sin_pausa=0`).
 - Personaje a elegir, fuego amigo opcional.
 - Menú con teclado, ratón o mando, en español, inglés, francés, alemán, italiano y portugués.
 - Se actualiza solo desde las versiones publicadas aquí. Se puede apagar en el menú o con `actualizar=0`, y entonces solo avisa.
@@ -22,6 +24,7 @@ Todos necesitan la misma versión del mod y estar en el mismo modo. Las misiones
 ## Limitaciones conocidas
 
 - Las cinemáticas solo las ve quien crea la partida.
+- El progreso de la historia solo se guarda en la partida de quien la crea.
 - Los demás ven tu personaje elegido; en tu pantalla sigues igual.
 
 ## Compilar

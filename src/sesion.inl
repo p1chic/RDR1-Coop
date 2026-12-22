@@ -26,8 +26,7 @@
         PresenciaDiscord();
         if (!g_pantalla.Lista()) return;
         g_pantalla.Mando(menu_.Abierto());
-        Nombres();
-        Carteles(GetTickCount());
+        if (!pausa_.Menu()) Nombres(), Carteles(GetTickCount());
         if (!avisoVersion_ && !actualizar_.Nueva().empty()) avisoVersion_ = true, menu_.Aviso(F(actualizar_.Puesta() ? "Versión {} instalada: se usará al volver a abrir el juego" : "Hay una versión nueva: {}", actualizar_.Nueva()));
         menu_.undead = undead_;
         menu_.Tick(g_pantalla, [this](Menu& m) { Principal(m); });
@@ -230,6 +229,7 @@
         m.filas.push_back(FilaPersonaje());
         if (sala_.soyAnfitrion) m.filas.push_back({T("Fuego amigo"), fuego_ ? T("Sí") : T("No"), nullptr, [this](int) { fuego_ = !fuego_; }, true});
         else if (red_.Conectado()) m.filas.push_back(Dato(T("Fuego amigo"), Fuego() ? T("Sí") : T("No")));
+        if (red_.Conectado() && !sala_.soyAnfitrion) m.filas.push_back(Dato(T("Misión del anfitrión"), misionAnf_.activa ? T("En marcha") : T("Ninguna")));
         m.filas.push_back(FilaIdioma());
         m.filas.push_back(Boton(T("Invitar a un amigo"), [this] { menu_.Ir([this](Menu& q) { PAmigos(q); }); }));
         m.filas.push_back(Boton(T("Copiar enlace de invitación"), [this] { Copiar(sala_.Enlace()); }));

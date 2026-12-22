@@ -6,6 +6,8 @@
 #include "discord.h"
 #include "companero.h"
 #include "sonda.h"
+#include "mapa.h"
+#include "pausa.h"
 #include "deadeye.h"
 #include "actualizar.h"
 #include "punteria.h"
@@ -14,11 +16,11 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.9.1"
+#define COOP_VERSION "0.10.0"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
-    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton, propio, actualizar;
+    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton, propio, actualizar, sinpausa;
     char idioma[8], repo[128];
     char ruta[MAX_PATH];
 } g_cfg;
@@ -53,6 +55,7 @@ static void LeerConfig(HMODULE self) {
     t("repositorio", "", g_cfg.repo, sizeof g_cfg.repo);
     g_cfg.raton = i("raton", 1, 0, 1);
     g_cfg.actualizar = i("actualizar", 1, 0, 1);
+    g_cfg.sinpausa = i("menu_sin_pausa", 1, 0, 1);
     g_cfg.propio = i("cambiar_modelo", -1, -1, 1);
     g_idioma = BuscarIdioma(g_cfg.idioma);
     g_cfg.nombres = i("nombres", 1, 0, 1);
@@ -86,6 +89,7 @@ class Coop : Red::Eventos {
     DeadEye deadeye_;
     Actualizar actualizar_;
     Disfraz disfraz_;
+    Pausa pausa_;
     Punteria punteria_;  // desde que se abrio el juego
     bool avisoVersion_ = false;
     bool hayMenu_ = false, salaRed_ = false, bloqueado_ = false, avisoModo_ = false;
@@ -108,6 +112,7 @@ class Coop : Red::Eventos {
 public:
     void Iniciar() {
         for (int i = 0; i < MAX_JUGADORES; ++i) comp_[i].Id(i);
+        mapa::Preparar();
         fantasma_ = !_stricmp(g_cfg.modo, "fantasma");
         bool anf = !_stricmp(g_cfg.modo, "anfitrion"), inv = !_stricmp(g_cfg.modo, "invitado");
         if ((anf || inv) && !*g_cfg.clave) Log("ERROR: falta 'clave' en RDR1Coop.ini; no se abre la red");
@@ -143,13 +148,15 @@ public:
         }
         if (hayMenu_) Sesion();
         if (enRed_) red_.Tick(ahora, *this);
-        Bloquear(menu_.Abierto() || caido_);
+        sonda::g_callar = enRed_ && red_.Conectado() && !red_.Anfitrion() && misionAnf_.activa && MismoModo();
+        pausa_.Tick(g_cfg.sinpausa && enRed_ && Jugadores() > 1, ahora);
+        Bloquear(menu_.Abierto() || caido_ || pausa_.Menu());
         if (salaRed_ && !red_.Abierta()) FinRed();
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (!juego::Valido(yo)) return;
         deadeye_.Tick(g_cfg.deadeye && enRed_ && Jugadores() > 1, ahora);
         Vigilar();
-        if (ahora - envio_ >= 50) {
+        if (ahora - envio_ >= 33) {
             envio_ = ahora;
             Estado e;
             if (juego::LeerLocal(yo, SoloUndead(g_cfg.modelo) && !undead_ ? MODELO_SEGURO : g_cfg.modelo, ahora, e)) {
@@ -188,6 +195,8 @@ public:
             c.Tick(ahora, yo, p, undead_, control_ == 1 || bloqueado_, Carro(c.Vehiculo()));
             n += c.Vivo();
         }
+        Puntos(ahora);
+        if (enRed_ && red_.Conectado()) Censo(ahora);
         if (ahora - info_ >= 5000) {
             info_ = ahora;
             juego::SoltarModelos();
@@ -211,6 +220,8 @@ private:
         for (auto& c : comp_) c.Olvidar();
         for (auto& c : gente_) c.Soltar();
         blips_.clear();
+        ocultos_.clear();
+        for (int& b : punto_) b = 0;
         puestas_ = {};
         seres_.clear();  // el juego ya se los ha llevado con la recarga
         conMundo_ = caido_ = false;
