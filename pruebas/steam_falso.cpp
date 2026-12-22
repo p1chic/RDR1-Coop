@@ -91,12 +91,19 @@ S bool SteamAPI_ISteamUtils_GetAPICallResult(void*, uint64_t c, void* o, int n, 
 }
 S unsigned SteamAPI_ISteamUtils_GetAppID(void*) { return 2668510; }
 S bool SteamAPI_ISteamUtils_IsOverlayEnabled(void*) { return true; }
+// Como el de verdad: lo de alguien nuevo no se entrega hasta aceptarlo o escribirle. Aqui se pierde, que es el caso peor.
+static ID acepto[16], pend[16]; static int nAc;
+static bool Acepto(ID q) { for (ID a : acepto) if (q && a == q) return true; return false; }
+static void Aceptar(ID q) { if (!Acepto(q)) acepto[nAc++ % 16] = q; for (ID& x : pend) if (x == q) x = 0; }
+static void Pendiente(ID q) { for (ID x : pend) if (x == q) return; for (ID& x : pend) if (!x) { x = q; return; } }
+S bool SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser(void*, char* id) { ID q; memcpy(&q, id + 8, 8); for (ID x : pend) if (q && x == q) { Aceptar(q); return true; } return false; }
+S int SteamAPI_ISteamNetworkingMessages_GetSessionConnectionInfo(void*, char* id, char* o, void*) { ID q; memcpy(&q, id + 8, 8); int e = Acepto(q) ? 3 : 0; if (o) memset(o, 0, 696), *(int*)(o + 176) = e; return e; }
 S int SteamAPI_ISteamNetworkingMessages_SendMessageToUser(void*, char* id, const void* d, unsigned n, int, int) {
-    L l; if (n > 1200) return 8; Msg& m = M->m[M->w % 4096]; memcpy(&m.a, id + 8, 8); m.de = yo; m.n = (int)n; memcpy(m.d, d, n); ++M->w; return 1;
+    L l; if (n > 1200) return 8; { ID q; memcpy(&q, id + 8, 8); Aceptar(q); } Msg& m = M->m[M->w % 4096]; memcpy(&m.a, id + 8, 8); m.de = yo; m.n = (int)n; memcpy(m.d, d, n); ++M->w; return 1;
 }
 S int SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel(void*, int, Real** o, int) {
-    L l; while (leido < M->w) { Msg& m = M->m[leido++ % 4096]; if (m.a != yo) continue;
+    L l; while (leido < M->w) { Msg& m = M->m[leido++ % 4096]; if (m.a != yo) continue; if (!Acepto(m.de)) { Pendiente(m.de); continue; }
         auto* r = new Real{}; r->d = malloc(m.n); memcpy(r->d, m.d, m.n); r->n = m.n; SteamAPI_SteamNetworkingIdentity_SetSteamID64(r->de, m.de); *o = r; return 1; }
     return 0;
 }
-S bool SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser(void*, char*) { return true; }
+S bool SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser(void*, char* id) { ID q; memcpy(&q, id + 8, 8); for (ID& a : acepto) if (a == q) a = 0; return true; }

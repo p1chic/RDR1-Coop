@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "log.h"
 
 using SteamID = uint64_t;
@@ -50,6 +51,7 @@ class Steam {
     HMODULE dll_ = nullptr;
     void *mm_ = nullptr, *am_ = nullptr, *ut_ = nullptr, *ms_ = nullptr;
     bool avisado_ = false;
+    int envioMal_ = 1;
 
 public:
     bool listo = false;
@@ -85,6 +87,8 @@ public:
     X(bool, IsOverlayEnabled, ISteamUtils, (void*))                                                            \
     X(int, SendMessageToUser, ISteamNetworkingMessages, (void*, const IdentidadRed&, const void*, uint32_t, int, int)) \
     X(int, ReceiveMessagesOnChannel, ISteamNetworkingMessages, (void*, int, MensajeRed**, int))                \
+    X(bool, AcceptSessionWithUser, ISteamNetworkingMessages, (void*, const IdentidadRed&))                     \
+    X(int, GetSessionConnectionInfo, ISteamNetworkingMessages, (void*, const IdentidadRed&, void*, void*))     \
     X(bool, CloseSessionWithUser, ISteamNetworkingMessages, (void*, const IdentidadRed&))
 #define X(r, n, i, a) r(*n##_) a = nullptr;
     F_STEAM(X)
@@ -119,6 +123,10 @@ public:
         yo = miID(u);
         app = GetAppID_(ut_);
         listo = yo != 0;
+        // Los repetidores de Steam tardan unos segundos: se preparan ya, no al entrar en la primera sala.
+        auto nu = (void* (*)())GetProcAddress(dll_, "SteamAPI_SteamNetworkingUtils_SteamAPI_v004");
+        auto rele = (void (*)(void*))GetProcAddress(dll_, "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess");
+        if (void* red = nu && rele ? nu() : nullptr) rele(red);
         Log("steam: listo, app %u, superposicion %d", app, IsOverlayEnabled_(ut_));
         return listo;
     }
@@ -134,7 +142,22 @@ public:
         PonerID(&i, s);
         return i;
     }
-    void Enviar(SteamID a, const void* d, int n, int modo) { SendMessageToUser_(ms_, Id(a), d, (uint32_t)n, modo, CANAL); }
+    void Enviar(SteamID a, const void* d, int n, int modo) {
+        int r = SendMessageToUser_(ms_, Id(a), d, (uint32_t)n, modo, CANAL);
+        if (r != 1 && r != envioMal_) Log("steam: envio rechazado (%d)", r);
+        envioMal_ = r == 1 ? envioMal_ : r;
+    }
+    // Steam no entrega nada de alguien nuevo hasta que se le acepta. Sin peticion pendiente no hace nada.
+    bool Aceptar(SteamID a) { return AcceptSessionWithUser_(ms_, Id(a)); }
+    // 0 nada, 1 conectando, 2 buscando ruta, 3 conectado, 4 cerrada por el otro, 5 fallo
+    int Sesion(SteamID a, int& motivo, std::string& texto) {
+        alignas(8) char i[2048]{};  // SteamNetConnectionInfo_t (696): motivo en 180, texto en 184
+        int e = GetSessionConnectionInfo_(ms_, Id(a), i, nullptr);
+        memcpy(&motivo, i + 180, 4);
+        i[184 + 127] = 0;
+        texto = i + 184;
+        return e;
+    }
     void CerrarCon(SteamID a) { CloseSessionWithUser_(ms_, Id(a)); }
     int Recibir(void* d, int max, SteamID& de) {
         MensajeRed* m = nullptr;
@@ -167,6 +190,11 @@ public:
     int Miembros(SteamID s) { return GetNumLobbyMembers_(mm_, s); }
     int Limite(SteamID s) { return GetLobbyMemberLimit_(mm_, s); }
     SteamID Duenyo(SteamID s) { return GetLobbyOwner_(mm_, s); }
+    std::vector<SteamID> LosDe(SteamID s) {
+        std::vector<SteamID> o;
+        for (int i = 0, n = Miembros(s); i < n; ++i) o.push_back(GetLobbyMemberByIndex_(mm_, s, i));
+        return o;
+    }
     bool EsMiembro(SteamID s, SteamID q) {
         for (int i = 0, n = Miembros(s); i < n; ++i)
             if (GetLobbyMemberByIndex_(mm_, s, i) == q) return true;

@@ -8,13 +8,14 @@
 #include "steam.h"
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <vector>
 
 constexpr int MAX_JUGADORES = 4;  // 0 = anfitrion
 constexpr uint32_t MAGIA = 0x31434452;  // "RDC1"
 constexpr uint8_t PROTOCOLO = 5;
 
-enum Tipo : uint8_t { T_HOLA = 1, T_BIENVENIDA, T_LLENO, T_ESTADO, T_MUNDO, T_ADIOS, T_LISTA, T_CLAVE_MAL, T_EXPULSADO, T_GENTE, T_GOLPE, T_HERIDO, T_LEVANTA, T_MISION, T_MARCAS, T_BALA };
+enum Tipo : uint8_t { T_HOLA = 1, T_BIENVENIDA, T_LLENO, T_ESTADO, T_MUNDO, T_ADIOS, T_LISTA, T_CLAVE_MAL, T_EXPULSADO, T_GENTE, T_GOLPE, T_HERIDO, T_LEVANTA, T_MISION, T_MARCAS, T_BALA, T_ABRE };
 
 #pragma pack(push, 1)
 struct Cabecera {
@@ -91,11 +92,13 @@ public:
 
     // miembro: solo se escucha a quien esta en la sala. sinClave: invitados directos del anfitrion.
     void AbrirSteam(SteamID anfitrion, uint64_t clave, const std::string& nombre, std::function<bool(SteamID)> miembro,
-                    std::function<bool(SteamID)> sinClave) {
+                    std::function<bool(SteamID)> sinClave, std::function<std::vector<SteamID>()> miembros) {
         Cerrar();
         Preparar(anfitrion == g_steam.yo, clave, nombre);
         miembro_ = miembro;
         sinClave_ = sinClave;
+        miembros_ = miembros;
+        sesion_.clear();
         steam_ = true;
         if (!anfitrion_) pares_[0].dir.steam = anfitrion;
         Log("red: %s por Steam", anfitrion_ ? "anfitrion" : "invitado");
@@ -135,6 +138,7 @@ public:
 
     void Tick(uint32_t ahora, Eventos& ev) {
         if (!Abierta()) return;
+        if (steam_) AbrirSesiones(ahora);
         for (int i = 0; i < 256 && Abierta(); ++i) {
             Paquete p;
             Dir de;
@@ -170,7 +174,7 @@ public:
             }
         if (!anfitrion_ && yo_ < 0) {
             if (!intentando_) intentando_ = true, intento_ = ahora;
-            if (ahora - intento_ > ESPERA) return Acabar(SIN_RESPUESTA, ev);
+            if (ahora - intento_ > (steam_ ? ESPERA_STEAM : ESPERA)) return Acabar(SIN_RESPUESTA, ev);
             if (ahora - hola_ > 1000) {
                 hola_ = ahora;
                 char n[NOMBRE]{};
@@ -236,12 +240,16 @@ private:
         uint32_t visto = 0;
         uint32_t seqDe[MAX_JUGADORES]{};
     };
+    static constexpr uint32_t ESPERA_STEAM = 60000;  // la primera ruta entre dos casas puede tardar
     static constexpr uint32_t ESPERA = 30000;  // en pausa el juego no ejecuta scripts
     SOCKET s_ = INVALID_SOCKET;
     bool anfitrion_ = false, steam_ = false, intentando_ = false;
     bool activo_[MAX_JUGADORES]{};
     std::string nombre_;
     std::function<bool(SteamID)> miembro_, sinClave_;
+    std::function<std::vector<SteamID>()> miembros_;
+    std::map<SteamID, int> sesion_;  // ultimo estado visto, para el registro
+    uint32_t abre_ = 0;
     std::vector<SteamID> vetados_;
     uint32_t intento_ = 0, lista_ = 0, latido_ = 0;
     uint64_t clave_ = 0;
@@ -260,6 +268,29 @@ private:
         intento_ = hola_ = lista_ = latido_ = seqGente_ = 0;
         for (int i = 0; i < MAX_JUGADORES; ++i) pares_[i] = Par{}, nombres[i].clear(), activo_[i] = false;
         if (anfitrion) nombres[0] = nombre;
+    }
+    // El anfitrion acepta a los de la sala y les escribe primero; el invitado, solo al anfitrion.
+    void AbrirSesiones(uint32_t ahora) {
+        if (ahora - abre_ < 500) return;
+        abre_ = ahora;
+        for (SteamID q : miembros_()) {
+            if (!q || q == g_steam.yo || (!anfitrion_ && q != pares_[0].dir.steam)) continue;
+            if (std::find(vetados_.begin(), vetados_.end(), q) == vetados_.end() && g_steam.Aceptar(q)) Log("red: sesion aceptada");
+            bool dentro = false;
+            for (auto& p : pares_) dentro |= p.activo && p.dir.steam == q;
+            if (anfitrion_ && !dentro) {
+                Dir d;
+                d.steam = q;
+                Responder(d, T_ABRE);  // las versiones que no lo conocen lo ignoran
+            }
+            int motivo = 0;
+            std::string t;
+            int e = g_steam.Sesion(q, motivo, t);
+            auto it = sesion_.find(q);
+            if (it != sesion_.end() && it->second == e) continue;
+            sesion_[q] = e;
+            Log("red: sesion de Steam en estado %d, motivo %d %s", e, motivo, t.c_str());
+        }
     }
     int Leer(Paquete& p, Dir& de) {
         if (steam_) return g_steam.Recibir(&p, sizeof p, de.steam);

@@ -14,7 +14,7 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.8.0"
+#define COOP_VERSION "0.8.1"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];

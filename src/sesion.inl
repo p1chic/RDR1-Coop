@@ -35,7 +35,8 @@
         SteamID sala = sala_.id;
         red_.AbrirSteam(sala_.anfitrion, claveSala_.empty() ? 0 : HashClave(claveSala_.c_str()), g_steam.MiNombre(),
                         [sala](SteamID q) { return g_steam.EsMiembro(sala, q); },
-                        [this](SteamID q) { return std::find(invitados_.begin(), invitados_.end(), q) != invitados_.end(); });
+                        [this](SteamID q) { return std::find(invitados_.begin(), invitados_.end(), q) != invitados_.end(); },
+                        [sala] { return g_steam.LosDe(sala); });
         enRed_ = salaRed_ = true;
         avisoModo_ = false;
     }
