@@ -60,6 +60,7 @@ int main(int, char** v) {
     if (getenv("RDR1COOP_PRUEBA_API")) CreateThread(nullptr, 0, GitHubFalso, nullptr, 0, nullptr);
     if (getenv("RDR1COOP_PRUEBA_DISCORD")) CreateThread(nullptr, 0, DiscordFalso, nullptr, 0, nullptr);
     LoadLibraryA("steam_api64.dll");  // el falso, si esta
+    if (getenv("STEAM_REAL")) { char e[1024]{}; auto f = (int (*)(char*))GetProcAddress(GetModuleHandleA("steam_api64.dll"), "SteamAPI_InitFlat"); printf("steam de verdad: %d %s\n", f ? f(e) : -1, e); }
     g_c = atoi(v[2]); g_u = atoi(v[3]); g_r = (float)atof(v[4]); g_f = (float)atof(v[5]); g_h = atoi(v[6]);
     if (!LoadLibraryA("RDR1Coop.asi")) return 1;
     HMODULE h = GetModuleHandleA("ScriptHookRDR.dll");

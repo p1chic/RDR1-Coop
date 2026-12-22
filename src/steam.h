@@ -52,6 +52,13 @@ class Steam {
     void *mm_ = nullptr, *am_ = nullptr, *ut_ = nullptr, *ms_ = nullptr;
     bool avisado_ = false;
     int envioMal_ = 1;
+    void (*bombear_)() = nullptr;
+    int (*cert_)(void*, void*) = nullptr;
+    int (*reles_)(void*, void*) = nullptr;
+    void *so_ = nullptr, *nu_ = nullptr;
+    uint32_t desde_ = 0, mirado_ = 0;
+    int certAntes_ = -999, relesAntes_ = -999;
+    bool bombeo_ = false;
 
 public:
     bool listo = false;
@@ -126,10 +133,35 @@ public:
         // Los repetidores de Steam tardan unos segundos: se preparan ya, no al entrar en la primera sala.
         auto nu = (void* (*)())GetProcAddress(dll_, "SteamAPI_SteamNetworkingUtils_SteamAPI_v004");
         auto rele = (void (*)(void*))GetProcAddress(dll_, "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess");
-        if (void* red = nu && rele ? nu() : nullptr) rele(red);
+        nu_ = nu ? nu() : nullptr;
+        auto so = (void* (*)())GetProcAddress(dll_, "SteamAPI_SteamNetworkingSockets_SteamAPI_v012");
+        so_ = so ? so() : nullptr;
+        F(bombear_, "SteamAPI_RunCallbacks");
+        F(cert_, "SteamAPI_ISteamNetworkingSockets_GetAuthenticationStatus");
+        F(reles_, "SteamAPI_ISteamNetworkingUtils_GetRelayNetworkStatus");
+        if (nu_ && rele) rele(nu_);
+        desde_ = GetTickCount();
         Log("steam: listo, app %u, superposicion %d", app, IsOverlayEnabled_(ut_));
         return listo;
     }
+    // En cada fotograma. El juego no atiende los avisos de Steam, y sin eso el certificado se queda pedido para siempre,
+    // ningun saludo llega al otro y no llegan las invitaciones aceptadas. Los 4 primeros segundos solo se mira, para el registro.
+    void Atender() {
+        if (!listo) return;
+        uint32_t ahora = GetTickCount();
+        if (ahora - mirado_ > 500) {
+            mirado_ = ahora;
+            int c = cert_ && so_ ? cert_(so_, nullptr) : 0, r = reles_ && nu_ ? reles_(nu_, nullptr) : 0;
+            if (c != certAntes_ || r != relesAntes_) Log("steam: certificado %d, repetidores %d (100 = listo)", c, r);
+            certAntes_ = c, relesAntes_ = r;
+        }
+        if (!bombeo_ && ahora - desde_ > 4000) {
+            bombeo_ = true;
+            Log("steam: %s", certAntes_ == 100 ? "el juego ya atendia los avisos" : "el juego no atiende los avisos; los atiende el mod");
+        }
+        if (bombeo_ && bombear_) bombear_();
+    }
+    bool RedLista() const { return certAntes_ == 100; }
     bool Falta(const char* q) {
         if (!avisado_) Log("steam: %s", q);
         avisado_ = true;

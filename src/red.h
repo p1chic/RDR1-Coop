@@ -275,7 +275,7 @@ private:
         abre_ = ahora;
         for (SteamID q : miembros_()) {
             if (!q || q == g_steam.yo || (!anfitrion_ && q != pares_[0].dir.steam)) continue;
-            if (std::find(vetados_.begin(), vetados_.end(), q) == vetados_.end() && g_steam.Aceptar(q)) Log("red: sesion aceptada");
+            if (std::find(vetados_.begin(), vetados_.end(), q) == vetados_.end() && g_steam.Aceptar(q) && !sesion_.count(q)) Log("red: sesion aceptada");
             bool dentro = false;
             for (auto& p : pares_) dentro |= p.activo && p.dir.steam == q;
             if (anfitrion_ && !dentro) {

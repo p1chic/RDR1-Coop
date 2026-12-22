@@ -30,7 +30,7 @@ BOOL APIENTRY DllMain(HMODULE, DWORD r, LPVOID) {
 }
 S int SteamAPI_GetHSteamUser() { return yo != 0; }
 #define IF(n) S void* n() { return M; }
-IF(SteamAPI_SteamMatchmaking_v009) IF(SteamAPI_SteamFriends_v017) IF(SteamAPI_SteamUtils_v010) IF(SteamAPI_SteamNetworkingMessages_SteamAPI_v002) IF(SteamAPI_SteamUser_v023)
+IF(SteamAPI_SteamMatchmaking_v009) IF(SteamAPI_SteamFriends_v017) IF(SteamAPI_SteamUtils_v010) IF(SteamAPI_SteamNetworkingMessages_SteamAPI_v002) IF(SteamAPI_SteamUser_v023) IF(SteamAPI_SteamNetworkingUtils_SteamAPI_v004) IF(SteamAPI_SteamNetworkingSockets_SteamAPI_v012)
 S ID SteamAPI_ISteamUser_GetSteamID(void*) { return yo; }
 S void SteamAPI_SteamNetworkingIdentity_Clear(char* i) { memset(i, 0, 136); }
 S void SteamAPI_SteamNetworkingIdentity_SetSteamID64(char* i, ID s) { *(int*)i = 16; *(int*)(i + 4) = 8; memcpy(i + 8, &s, 8); }
@@ -38,7 +38,14 @@ S ID SteamAPI_SteamNetworkingIdentity_GetSteamID64(char* i) { ID s; memcpy(&s, i
 struct Real { void* d; int n; unsigned con; char de[136]; int64_t x[8]; };
 S void SteamAPI_SteamNetworkingMessage_t_Release(Real* r) { free(r->d); delete r; }
 S void SteamAPI_RegisterCallback(CB* c, int id) { if (id == 333) pedir = c; }
+// Como el de verdad: el certificado y los repetidores solo avanzan si alguien llama a RunCallbacks, y tardan un poco.
+static DWORD bombeo, desde;
+static bool RedLista() { DWORD t = GetTickCount(); return desde && t - desde > 1000 && t - bombeo < 2000; }
+S int SteamAPI_ISteamNetworkingSockets_GetAuthenticationStatus(void*, void*) { return RedLista() ? 100 : 3; }
+S int SteamAPI_ISteamNetworkingUtils_GetRelayNetworkStatus(void*, void*) { return RedLista() ? 100 : 2; }
+S void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void*) {}
 S void SteamAPI_RunCallbacks() {
+    bombeo = GetTickCount(); if (!desde) desde = bombeo;
     ID p[2]{};
     { L l; while (invLeida < M->ni) { Inv& i = M->inv[invLeida++]; if (i.a == yo) p[0] = i.sala, p[1] = i.de; } }
     if (p[0] && pedir) pedir->Run(p);  // como si el usuario aceptara la invitacion
@@ -97,12 +104,12 @@ static bool Acepto(ID q) { for (ID a : acepto) if (q && a == q) return true; ret
 static void Aceptar(ID q) { if (!Acepto(q)) acepto[nAc++ % 16] = q; for (ID& x : pend) if (x == q) x = 0; }
 static void Pendiente(ID q) { for (ID x : pend) if (x == q) return; for (ID& x : pend) if (!x) { x = q; return; } }
 S bool SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser(void*, char* id) { ID q; memcpy(&q, id + 8, 8); for (ID x : pend) if (q && x == q) { Aceptar(q); return true; } return false; }
-S int SteamAPI_ISteamNetworkingMessages_GetSessionConnectionInfo(void*, char* id, char* o, void*) { ID q; memcpy(&q, id + 8, 8); int e = Acepto(q) ? 3 : 0; if (o) memset(o, 0, 696), *(int*)(o + 176) = e; return e; }
+S int SteamAPI_ISteamNetworkingMessages_GetSessionConnectionInfo(void*, char* id, char* o, void*) { ID q; memcpy(&q, id + 8, 8); int e = !RedLista() ? 1 : Acepto(q) ? 3 : 0; if (o) memset(o, 0, 696), *(int*)(o + 176) = e; return e; }
 S int SteamAPI_ISteamNetworkingMessages_SendMessageToUser(void*, char* id, const void* d, unsigned n, int, int) {
-    L l; if (n > 1200) return 8; { ID q; memcpy(&q, id + 8, 8); Aceptar(q); } Msg& m = M->m[M->w % 4096]; memcpy(&m.a, id + 8, 8); m.de = yo; m.n = (int)n; memcpy(m.d, d, n); ++M->w; return 1;
+    L l; if (n > 1200) return 8; if (!RedLista()) return 1; { ID q; memcpy(&q, id + 8, 8); Aceptar(q); } Msg& m = M->m[M->w % 4096]; memcpy(&m.a, id + 8, 8); m.de = yo; m.n = (int)n; memcpy(m.d, d, n); ++M->w; return 1;
 }
 S int SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel(void*, int, Real** o, int) {
-    L l; while (leido < M->w) { Msg& m = M->m[leido++ % 4096]; if (m.a != yo) continue; if (!Acepto(m.de)) { Pendiente(m.de); continue; }
+    L l; if (!RedLista()) { leido = M->w; return 0; } while (leido < M->w) { Msg& m = M->m[leido++ % 4096]; if (m.a != yo) continue; if (!Acepto(m.de)) { Pendiente(m.de); continue; }
         auto* r = new Real{}; r->d = malloc(m.n); memcpy(r->d, m.d, m.n); r->n = m.n; SteamAPI_SteamNetworkingIdentity_SetSteamID64(r->de, m.de); *o = r; return 1; }
     return 0;
 }

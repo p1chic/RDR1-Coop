@@ -191,8 +191,6 @@ X void scriptWait(DWORD) {
     if (GetTickCount() - g_t0 > 700) g_listo = 1;
     g_ant.swap(g_d); g_d.clear();
     Guion();
-    static auto rc = (void (*)())GetProcAddress(GetModuleHandleA("steam_api64.dll"), "SteamAPI_RunCallbacks");
-    if (rc) rc();
     static DWORD u = GetTickCount();
     DWORD t = GetTickCount();
     float dt = (t - u) / 1000.f; u = t;

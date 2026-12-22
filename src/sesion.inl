@@ -3,6 +3,7 @@
 
     void Sesion() {
         sala_.Iniciar();
+        g_steam.Atender();
         if (SteamID s = sala_.Pedida()) {
             if (s != sala_.id) {
                 if (sala_.fase != Sala::FUERA) Dejar();
