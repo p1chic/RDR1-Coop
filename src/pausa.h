@@ -1,7 +1,9 @@
 // Menu de pausa sin congelar el mundo, solo con companeros conectados.
-// RDR.exe tiene 93 comprobaciones iguales: "si el juego esta en pausa (estado 4) y NO es una partida en linea, para esto".
+// RDR.exe tiene 94 comprobaciones: "si el juego esta en pausa (estado 4) y NO es una partida en linea, para esto".
 // "Es en linea" es un byte del gestor (+0x1634) que en PC siempre vale 0 y que tambien miran otras cosas (red, menus), asi que
-// no se toca: 92 de ellas pasan a mirar el byte de relleno de al lado (+0x1635). A 0, el juego se comporta como el original.
+// no se toca: 93 de ellas pasan a mirar el byte de relleno de al lado (+0x1635). A 0, el juego se comporta como el original.
+// 0x1F6D91 es la que carga el mapa: el menu de pausa lo pide y solo se atiende con el juego parado o "en linea". Hasta la
+// 0.12.0 no se cambiaba, y con companeros el mapa no se abria nunca.
 // La que falta (0x3F5F3F) decide si el raton maneja el menu o la camara: con el menu abierto tiene que ser siempre el menu.
 #pragma once
 #include <windows.h>
@@ -12,7 +14,7 @@
 class Pausa {
     static constexpr uint32_t GESTOR = 0x2C456B8, ESTADO = 0x22D9BD0, EN_LINEA = 0x1634, NUESTRO = 0x1635;
     static constexpr uint32_t SITIOS[] = {  // donde empieza el 0x1634 dentro de cada comparacion
-    0x1EE5AD, 0x1F47C7, 0x1F5B86, 0x1F5C8E, 0x1F6A94, 0x1F6B3D, 0x1F7094, 0x1F7435, 0x1F74AE, 0x1F75BC, 0x1F7778, 0x1F7805,
+    0x1EE5AD, 0x1F47C7, 0x1F5B86, 0x1F5C8E, 0x1F6A94, 0x1F6B3D, 0x1F6D91, 0x1F7094, 0x1F7435, 0x1F74AE, 0x1F75BC, 0x1F7778, 0x1F7805,
     0x1F7951, 0x1F79C0, 0x1F8206, 0x1F84C6, 0x204ECE, 0x26152B, 0x2F03F6, 0x2F0647, 0x2F08D8, 0x34C9A4, 0x34F785, 0x37770B,
     0x377723, 0x377B21, 0x377D87, 0x377F2E, 0x378922, 0x378952, 0x378C76, 0x37A7A0, 0x37A7F1, 0x37C180, 0x37E39C, 0x37FD17,
     0x37FDB9, 0x380310, 0x38FC39, 0x3B0B06, 0x3B1662, 0x3B2338, 0x3B7947, 0x3C6688, 0x3C75F8, 0x3CEA01, 0x3CEAB7, 0x3D2B6E,
@@ -27,6 +29,17 @@ class Pausa {
     uint32_t desde_ = 0;
     unsigned vueltas_ = 0;
     int diag_[4]{};
+    int mapa_ = 0;  // 1 = el menu lo ha pedido, 2 = cargando, 4 = casillas listas, 8 = dibujado
+    void Mapa() {
+        __try {
+            uint8_t* p = *(uint8_t* volatile*)(base_ + 0x2C456D0);
+            if (p && (p[0x12E] & 0x20)) mapa_ |= 1;
+            if (base_[0x2AC50BB]) mapa_ |= 2;
+            if (base_[0x2AC5104]) mapa_ |= 4;
+            if (base_[0x2AC52AA]) mapa_ |= 8;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
 
     int Estado() const { return *(volatile int*)(base_ + ESTADO); }
     // Para el registro: quien tiene el raton (menu del juego o camara) y si el personaje tiene el control.
@@ -76,10 +89,10 @@ public:
         if (quiere || activa_) Escribir(quiere);
         activa_ = quiere;
         bool m = quiere && Estado() == 4;
-        if (m && !menu_) desde_ = ahora, vueltas_ = 0;
-        if (m) Diagnostico(diag_);
+        if (m && !menu_) desde_ = ahora, vueltas_ = 0, mapa_ = 0;
+        if (m) Diagnostico(diag_), Mapa();
         vueltas_ += m;
-        if (!m && menu_) Log("pausa: menu abierto %.1f s con el juego en marcha (%u vueltas del mod; raton %d %d, menu %d, control %d)", (ahora - desde_) / 1000.f, vueltas_, diag_[0], diag_[1], diag_[2], diag_[3]);
+        if (!m && menu_) Log("pausa: menu abierto %.1f s con el juego en marcha (%u vueltas del mod; raton %d %d, menu %d, control %d; mapa %d)", (ahora - desde_) / 1000.f, vueltas_, diag_[0], diag_[1], diag_[2], diag_[3], mapa_);
         menu_ = m;
     }
     bool Menu() const { return menu_; }

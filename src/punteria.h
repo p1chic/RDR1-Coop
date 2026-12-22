@@ -38,9 +38,9 @@ public:
         }
         arma_ = arma;
         balas_ = b;
-        if (credito_ && ahora - bala_ > 1500) credito_ = 0;
+        if (credito_ && (int32_t)(ahora - bala_) > 1500) credito_ = 0;
         if (!pTodos) return;
-        if (ahora - lista_ >= 200) {
+        if ((int32_t)(ahora - lista_) >= 200) {
             lista_ = ahora;
             todos_.assign(512, 0);
             todos_.resize(std::clamp(pTodos(todos_.data(), 512), 0, 512));

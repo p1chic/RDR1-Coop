@@ -3,7 +3,7 @@
     struct Ser {
         juego::Actor a = 0;
         uint16_t id = 0;
-        bool hostil = false, avisado = false, clon = false, muerto = false, visto = false, carro = false;
+        bool hostil = false, avisado = false, clon = false, muerto = false, visto = false, carro = false, animal = false, vuela = false;
         float vida = 0;
         int modelo = 0, copias = 0;
         uint32_t desde = 0, revisado = 0, tarea = 0, fin = 0, combate = 0;
@@ -33,6 +33,135 @@
             if (comp_[i].Vivo() && !comp_[i].Caido() && Len(p - comp_[i].Donde()) < d) d = Len(p - comp_[i].Donde()), quien = i;
         return d;
     }
+    std::vector<std::pair<uint16_t, int>> fuera_;  // los que ya no estan, y cuantas veces queda por decirlo
+    size_t turno_ = 0;
+    int enviados_ = 0;
+    std::vector<ObjetoItem> objetos_;
+    uint32_t objetos_t_ = 0;
+    size_t objetoTurno_ = 0;
+    objetos::Copias copiasObj_;
+    void ObjetosAnfitrion(uint32_t ahora, Vec3 miPos) {
+        if ((int32_t)(ahora - objetos_t_) < 500) return;
+        objetos_t_ = ahora;
+        if (objetoTurno_ >= objetos_.size()) objetoTurno_ = 0, objetos::Repasar(miPos, objetos_);
+        if (objetos_.empty()) return;
+        Objetos l{};
+        while (objetoTurno_ < objetos_.size() && l.n < OBJ_PAQUETE) l.o[l.n++] = objetos_[objetoTurno_++];
+        red_.EnviarObjetos(l);
+    }
+    // ---- Lazo y ataduras ----
+    uint32_t atadoEn_ = 0;
+    void AlAta(int j, const Ata& t) override {
+        uint32_t ahora = GetTickCount() | 1;
+        if (t.de == red_.Yo()) {
+            juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
+            if (!juego::Valido(yo) || t.estado == 2) return;
+            if (!t.estado) return (void)(atadoEn_ ? Nat(N::FREE_FROM_HOGTIE, yo), atadoEn_ = 0 : 0);
+            if (!Fuego() || caido_ || cine_ == 1 || control_ != 1 || juego::Montura(yo) || Nat(N::IS_ACTOR_INSIDE_VEHICLE, yo)) return;
+            Log("el jugador %d me ha atado", j);
+            Nat(N::HOGTIE_ACTOR, yo);
+            atadoEn_ = ahora;
+            return;
+        }
+        for (auto& s : seres_)
+            if (s.id == t.id && !s.carro && !s.muerto && juego::Valido(s.a)) {
+                if (t.estado == 2) return (void)Nat(N::TASK_STAND_STILL, s.a, 1.5f, 0, 0);
+                if (!t.estado) return (void)Nat(N::FREE_FROM_HOGTIE, s.a);
+                if (Len(juego::Pos(s.a) - t.pos) > 1.5f) juego::Teleportar(s.a, t.pos, Nat<float>(N::GET_HEADING, s.a));
+                Nat(N::HOGTIE_ACTOR, s.a);
+                return Log("el jugador %d ha atado al personaje %d", j, t.id);
+            }
+    }
+    juego::Actor PorId(uint16_t id) const {
+        if (!id) return 0;
+        if (red_.Anfitrion()) {
+            for (auto& s : seres_) if (s.id == id) return s.a;
+        } else for (auto& c : gente_) if (c.id == id) return c.Cuerpo();
+        return 0;
+    }
+    juego::Actor miCarga_ = 0;
+    void MiCarga(juego::Actor yo, Estado& e) {  // a quien llevo atado, al hombro o en mi caballo
+        miCarga_ = 0;
+        int en = 1;
+        juego::Actor v = Nat(N::GET_ATTACHED_HOGTIE_VICTIM, yo);
+        if (v <= 0 && juego::Valido(juego::g_caballo)) v = Nat(N::GET_ATTACHED_HOGTIE_VICTIM, juego::g_caballo), en = 2;
+        if (v <= 0) return;
+        miCarga_ = v;
+        if (red_.Anfitrion()) {
+            for (auto& s : seres_) if (s.a == v) e.lleva = s.id;
+        } else for (auto& c : gente_) if (c.id && c.Cuerpo() == v) e.lleva = (uint16_t)c.id;
+        if (e.lleva) e.llevaEn = (uint8_t)en;
+    }
+    struct Carga { uint16_t id = 0; uint8_t en = 0; juego::Actor victima = 0; uint32_t cuando = 0; } cargas_[MAX_JUGADORES];
+    void Cargas(uint32_t ahora) {  // lo que llevan los demas
+        for (int j = 0; j < MAX_JUGADORES; ++j) {
+            Carga& g = cargas_[j];
+            const Estado* u = comp_[j].Presente() ? comp_[j].Ultimo(ahora) : nullptr;
+            uint16_t id = u && u->llevaEn ? u->lleva : 0;
+            uint8_t en = id ? u->llevaEn : 0;
+            if (g.victima && (id != g.id || en != g.en || PorId(g.id) != g.victima)) {
+                if (juego::Valido(g.victima) && Nat(N::IS_ACTOR_ALIVE, g.victima)) {  // no hay funcion para dejarlo en el suelo: se suelta y se ata otra vez
+                    Nat(N::FREE_FROM_HOGTIE, g.victima);
+                    Nat(N::HOGTIE_ACTOR, g.victima);
+                }
+                g = {};
+            }
+            if (id && !g.victima && (int32_t)(ahora - g.cuando) > 500) {
+                g.cuando = ahora;
+                juego::Actor v = PorId(id), quien = en == 2 ? comp_[j].Caballo() : comp_[j].Cuerpo();
+                if (juego::Valido(v) && juego::Valido(quien) && Nat(N::IS_ACTOR_HOGTIED, v)) {
+                    Nat(N::ATTACH_HOGTIE_ACTOR_TO_ACTOR, v, quien);
+                    g.id = id, g.en = en, g.victima = v;
+                    Log("el jugador %d lleva al personaje %d %s", j, id, en == 2 ? "en el caballo" : "al hombro");
+                }
+            }
+        }
+        for (auto& c : gente_) {
+            c.llevado = c.id && c.Vivo() && c.Cuerpo() == miCarga_;
+            for (auto& g : cargas_) c.llevado |= g.victima && g.id == c.id;
+        }
+        juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
+        if (atadoEn_ && (int32_t)(ahora - atadoEn_) > 20000) Nat(N::FREE_FROM_HOGTIE, yo), atadoEn_ = 0, Log("me suelto solo");
+    }
+    void AlObjetos(const Objetos& l) override { if (conMundo_ && g_cfg.carros) copiasObj_.Llegan(l, GetTickCount()); }
+    // Alguien se ha subido a un caballo que llevo yo (o que es de mi mundo): deja de ser mio
+    void AlToma(int j, const Toma& t) override {
+        if (t.de == red_.Yo()) {
+            juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1), c = juego::g_caballo;
+            if (!juego::Valido(yo) || !juego::Valido(c) || juego::Montura(yo) == c) return;
+            Log("el jugador %d se lleva mi caballo", j);
+            juego::g_caballo = juego::g_ultimo = 0;
+            Nat(N::DESTROY_ACTOR, c);
+            return;
+        }
+        for (auto& s : seres_)
+            if (s.id == t.id && s.animal && Nat(N::IS_ACTOR_HORSE, s.a)) {
+                for (auto& q : seres_) if (!q.animal && !q.carro && juego::Montura(q.a) == s.a) return;
+                Log("el jugador %d se lleva el caballo %d", j, t.id);
+                Nat(N::DESTROY_ACTOR, s.a);
+                return;
+            }
+    }
+    // Me he subido a un caballo que aqui lleva otro
+    void TomarCaballo(uint32_t ahora, juego::Actor yo) {
+        juego::Actor m = juego::Montura(yo);
+        if (!m) return;
+        for (int j = 0; j < MAX_JUGADORES; ++j)
+            if (comp_[j].Caballo() == m) {
+                comp_[j].CederCaballo(ahora);
+                red_.EnviarToma({(uint8_t)j, 0});
+                return Log("me quedo el caballo del jugador %d", j);
+            }
+        if (red_.Anfitrion()) return;
+        for (auto& c : gente_)
+            if (c.id && c.EsCaballo() && c.Cuerpo() == m) {
+                red_.EnviarToma({DEL_MUNDO, (uint16_t)c.id});
+                omitidos_[(uint16_t)c.id] = ahora;
+                Log("me quedo el caballo %d", c.id);
+                c.Ceder();
+                return c.Soltar();
+            }
+    }
     void MundoAnfitrion(uint32_t ahora, juego::Actor yo, Vec3 miPos) {
         for (int j = 1; j < MAX_JUGADORES; ++j) {  // lo que le hacen aqui a un invitado, lo sufre alli
             juego::Actor q = 0;
@@ -43,30 +172,41 @@
             if (!Mio(q, yo)) red_.EnviarHerido(j, (std::min)(d * dano::Escala(yo), dano::GOLPE_MAX), false);
             else if (Fuego()) red_.EnviarHerido(j, comp_[j].AJugador(d), true);
         }
-        if (ahora - gente_t_ < 100) return;
+        if ((int32_t)(ahora - gente_t_) < 100) return;
         gente_t_ = ahora;
         Enumerar();
         for (auto& s : seres_) s.visto = false;
         for (juego::Actor a : todos_) {
-            if (a == yo || a <= 0 || Nuestro(a)) continue;
+            if (a == yo || a <= 0 || a == juego::g_caballo || Nuestro(a)) continue;
             auto it = std::find_if(seres_.begin(), seres_.end(), [a](const Ser& s) { return s.a == a; });
             if (it == seres_.end()) {
                 if (!juego::Valido(a)) continue;
-                bool carro = g_cfg.carros && Nat(N::IS_ACTOR_DRAFT_VEHICLE, a);
+                bool tirado = Nat(N::IS_ACTOR_DRAFT_VEHICLE, a) != 0;
+                if (!tirado && Nat(N::IS_ACTOR_VEHICLE, a)) continue;  // trenes y demas: cada juego lleva el suyo
+                bool carro = tirado;
+                if (carro && !g_cfg.carros) continue;
                 bool animal = !carro && Nat(N::IS_ACTOR_ANIMAL, a) != 0;
-                if (animal && (Nat(N::IS_ACTOR_HORSE, a) || !Nat(N::AI_IS_HOSTILE_OR_ENEMY, a, yo))) continue;
                 Ser s;
                 s.a = a;
                 s.id = ++idSer_ ? idSer_ : ++idSer_;
                 s.modelo = Nat(N::GET_ACTOR_ENUM, a);
+                if (s.modelo < 0 || s.modelo >= 2000) {
+                    static int raros = 0;
+                    if (++raros <= 10) Log("personaje %d sin modelo conocido (%d): no se envia", a, s.modelo);
+                    continue;
+                }
                 s.carro = carro;
+                s.animal = animal;
                 s.vida = Nat<float>(N::GET_ACTOR_HEALTH, a);
                 seres_.push_back(s);
                 it = seres_.end() - 1;
             }
             it->visto = true;
         }
+        for (auto& s : seres_) if (!s.visto && !s.muerto && (s.carro || s.vida > 0)) fuera_.push_back({s.id, 3});  // muerto no: su cuerpo se queda
         seres_.erase(std::remove_if(seres_.begin(), seres_.end(), [](const Ser& s) { return !s.visto; }), seres_.end());
+        std::map<juego::Actor, uint16_t> monturas;
+        for (auto& s : seres_) if (s.animal) monturas[s.a] = s.id;
 
         struct Cand { float d; size_t i; };
         std::vector<Cand> orden;
@@ -78,13 +218,15 @@
             pos[i] = juego::Pos(s.a);
             float d = MasCerca(pos[i], miPos, cerca[i]);
             if (!s.carro && !s.muerto && !Nat(N::IS_ACTOR_ALIVE, s.a)) s.muerto = true, s.fin = ahora;
-            if (!s.carro && !s.muerto && ahora - s.revisado > 500) {
+            if (!s.carro && !s.muerto && (int32_t)(ahora - s.revisado) > 500) {
                 s.revisado = ahora;
                 bool h = Nat(N::AI_IS_HOSTILE_OR_ENEMY, s.a, yo) != 0;
+                for (int j = 1; j < MAX_JUGADORES && !h; ++j) h = comp_[j].Vivo() && Nat(N::AI_IS_HOSTILE_OR_ENEMY, s.a, comp_[j].Cuerpo());
+                if (s.animal && !s.vuela && Nat(N::IS_ACTOR_FLYING, s.a)) s.vuela = true;  // no hay forma de guiar un pajaro: cada juego tiene los suyos
                 if (h && !s.hostil) s.desde = ahora;
                 s.hostil = h;
-                if (h && Nat(N::IS_AI_ACTOR_IN_COMBAT, s.a)) s.combate = ahora | 1;
-                Azuzar(s, cerca[i], d, ahora);
+                if (h && (Nat(N::IS_AI_ACTOR_IN_COMBAT, s.a) || (d < 3 && EsZombi(s)))) s.combate = ahora | 1;
+                Azuzar(s, cerca[i], d, Len(pos[i] - miPos), ahora);
             }
             if (!s.muerto && !s.carro) {
                 float v = Nat<float>(N::GET_ACTOR_HEALTH, s.a);
@@ -95,13 +237,18 @@
                 distintos += s.hostil && !s.clon;
                 clones += s.clon;
             }
-            if (s.muerto && ahora - s.fin > 3000) continue;  // cada uno se queda con su cadaver: que no ocupe sitio en el paquete
+            if (s.muerto && (int32_t)(ahora - s.fin) > 3000) continue;  // cada uno se queda con su cadaver: que no ocupe sitio en el paquete
+            if (s.vuela || (s.animal && Nat(N::IS_ACTOR_DRAFTED, s.a))) continue;  // los de tiro van con su carro
             if (d < 150) orden.push_back({d + (s.hostil ? 0.f : 60.f), i});
         }
         std::sort(orden.begin(), orden.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
-        if (orden.size() > MAX_GENTE) orden.resize(MAX_GENTE);
-        Gente g{};
-        g.ms = ahora;
+        if (orden.size() > MAX_SERES) orden.resize(MAX_SERES);
+        // Los enemigos y lo que esta mas cerca, en todos los envios; el resto, por turnos
+        size_t n1 = (std::min)(orden.size(), (size_t)MAX_GENTE), resto = orden.size() - n1;
+        std::vector<Cand> tanda;
+        for (size_t k = 0; k < (std::min)(resto, (size_t)MAX_GENTE); ++k) tanda.push_back(orden[n1 + (turno_ + k) % resto]);
+        turno_ = resto ? (turno_ + tanda.size()) % resto : 0;
+        orden.resize(n1);
         asientos_.clear();
         for (auto& s : seres_)
             if (s.carro)
@@ -109,7 +256,7 @@
                     juego::Actor q = Nat(N::GET_ACTOR_IN_VEHICLE_SEAT, s.a, k);
                     if (q > 0) asientos_[q] = {s.id, (uint8_t)k};
                 }
-        for (auto& c : orden) {
+        auto apuntar = [&](const Cand& c, Gente& g) {
             Ser& s = seres_[c.i];
             GenteItem& x = g.g[g.n++];
             x.id = s.id;
@@ -129,31 +276,46 @@
                     juego::Actor t = Nat(N::GET_DRAFT_ACTOR, k, s.a);
                     if (t > 0 && juego::Valido(t)) x.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, t);
                 }
-                continue;
+                return;
             }
             auto as = asientos_.find(s.a);
             if (as != asientos_.end()) x.vehiculo = as->second.first, x.asiento = as->second.second;
             int b = Nat(N::GET_BLIP_ON_ACTOR, s.a);
             if (b > 0 && Nat(N::IS_BLIP_VALID, b)) x.flags |= G_MARCA;
             int arma = Nat(N::GET_WEAPON_IN_HAND, s.a);
-            x.arma = (int16_t)(arma >= 0 && arma < 200 ? arma : -1);
+            x.arma = (int16_t)(arma >= 0 && arma < 200 && !s.animal && !EsZombi(s) ? arma : -1);  // un zombi o un animal ataca con el cuerpo
+            if (!s.muerto && !s.animal && Nat(N::IS_ACTOR_HOGTIED, s.a)) x.arma = ARMA_ATADO;
             if (s.muerto) x.flags |= G_MUERTO;
             if (s.hostil) x.flags |= G_HOSTIL;
-            if (s.hostil && s.combate && ahora - s.combate < 4000) x.flags |= G_COMBATE;
+            if (s.hostil && s.combate && (int32_t)(ahora - s.combate) < 4000) x.flags |= G_COMBATE;
             x.asiento |= (uint8_t)((std::min)(juego::Variante(s.a), 31) << 3);
             int z = sonda::TipoZombi(s.a);
             if (z >= 0 && z < 2000) x.flags |= G_ZOMBI, x.vehiculo = (uint16_t)z;
             if (Nat(N::IS_ACTOR_SHOOTING, s.a)) x.flags |= G_DISPARA;
-            if (juego::Actor m = s.muerto ? 0 : juego::Montura(s.a)) x.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
-        }
+            if (juego::Actor m = s.muerto || s.animal ? 0 : juego::Montura(s.a))
+                if (auto it = monturas.find(m); it != monturas.end() && !(x.flags & G_ZOMBI)) x.vehiculo = it->second, x.asiento = (uint8_t)((x.asiento & ~7) | A_CABALLO);
+        };
+        Gente g{};
+        g.ms = ahora;
+        for (auto& c : orden) apuntar(c, g);
         red_.EnviarGente(g);
+        enviados_ = (int)(n1 + resto);
+        g = {};
+        g.ms = ahora;
+        for (auto& f : fuera_) if (g.n < MAX_GENTE) g.g[g.n].id = f.first, g.g[g.n].montura = g.g[g.n].arma = -1, g.g[g.n++].flags = G_FUERA, --f.second;
+        fuera_.erase(std::remove_if(fuera_.begin(), fuera_.end(), [](auto& f) { return f.second <= 0; }), fuera_.end());
+        for (auto& c : tanda) if (g.n < MAX_GENTE) apuntar(c, g);
+        if (g.n) red_.EnviarGente(g);
+        ObjetosAnfitrion(ahora, miPos);
         Multiplicar(ahora, yo, miPos, pos, distintos, hostiles, clones);
     }
     // En Undead Nightmare los zombis solo iban a por el anfitrion y dejaban en paz a los demas
     unsigned azuzados_ = 0;
-    void Azuzar(Ser& s, int quien, float d, uint32_t ahora) {
-        if (!undead_ || !s.hostil || s.clon || quien <= 0 || d > 25 || cine_ == 1 || ahora - s.tarea < 5000) return;
-        if (!comp_[quien].Vivo() || (sonda::TipoZombi(s.a) < 0 && !SoloUndead(s.modelo)) || (s.combate && ahora - s.combate < 1000)) return;
+    static bool EsZombi(const Ser& s) { return !s.animal && !s.carro && (sonda::TipoZombi(s.a) >= 0 || (s.hostil && SoloUndead(s.modelo))); }
+    void Azuzar(Ser& s, int quien, float d, float alAnfitrion, uint32_t ahora) {
+        if (!undead_ || !s.hostil || quien <= 0 || d > 40 || cine_ == 1 || (int32_t)(ahora - s.tarea) < 5000) return;
+        if (!comp_[quien].Vivo() || !EsZombi(s)) return;
+        if (s.combate && (int32_t)(ahora - s.combate) < 1000 && alAnfitrion < d + 6) return;  // ya pelea, y con el anfitrion casi igual de cerca
         s.tarea = ahora;
         ++azuzados_;
         Nat(N::MEMORY_CONSIDER_AS, s.a, comp_[quien].Cuerpo(), 4);
@@ -193,20 +355,20 @@
     // Mas enemigos segun jugadores. Un enemigo solo (duelo, jefe) no se multiplica.
     void Multiplicar(uint32_t ahora, juego::Actor yo, Vec3 miPos, const std::vector<Vec3>& pos, int distintos, int hostiles, int clones) {
         int juntos = 0;
-        for (int i = 1; i < MAX_JUGADORES; ++i) juntos += comp_[i].Vivo();
+        for (int i = 1; i < MAX_JUGADORES; ++i) juntos += comp_[i].Presente();
         int extra = masEnemigos_ ? (juntos * g_cfg.enemigos + 50) / 100 : 0;
         size_t n = pos.size();
         for (size_t i = 0; i < n; ++i) {
             Ser s = seres_[i];
-            if (s.carro) continue;
+            if (s.carro || (s.animal && !s.hostil)) continue;
             int q;
             float d = MasCerca(pos[i], miPos, q);
             if (s.clon) {
-                if ((s.muerto && ahora - s.fin > 60000) || (!s.muerto && d > 180)) {
+                if ((s.muerto && (int32_t)(ahora - s.fin) > 60000) || (!s.muerto && d > 180)) {
                     Nat(N::DESTROY_ACTOR, s.a);
                     continue;
                 }
-                if (!s.muerto && ahora - s.tarea > 5000) {
+                if (!s.muerto && (int32_t)(ahora - s.tarea) > 5000) {
                     seres_[i].tarea = ahora;
                     juego::Actor b = q ? comp_[q].Cuerpo() : yo;
                     if (!Nat(N::IS_AI_ACTOR_IN_COMBAT, s.a)) Nat(N::TASK_KILL_CHAR, s.a, b);
@@ -219,7 +381,7 @@
                 for (int j = 1; j < MAX_JUGADORES; ++j) if (comp_[j].Vivo()) Nat(N::MEMORY_CONSIDER_AS, s.a, comp_[j].Cuerpo(), 4);
             }
             if (s.copias >= extra || distintos < 2 || clones >= 24 || hostiles >= 40 || control_ != 1 || cine_ == 1) continue;
-            if (ahora - s.desde < 1000 || ahora - s.desde > 30000 || d < 20 || d > 120 || Nat(N::IS_ACTOR_HOGTIED, s.a)) continue;
+            if ((int32_t)(ahora - s.desde) < 1000 || (int32_t)(ahora - s.desde) > 30000 || d < 20 || d > 120 || Nat(N::IS_ACTOR_HOGTIED, s.a)) continue;
             static char nombres[64][16];
             static int k = 0;
             char* nombre = nombres[k++ % 64];
@@ -258,6 +420,7 @@
                 Nat(N::SET_ACTOR_HEALTH, s.a, v);
                 s.vida = v;
                 if (comp_[j].Vivo()) Nat(N::MEMORY_CONSIDER_AS, s.a, comp_[j].Cuerpo(), 4);
+                if (comp_[j].Vivo() && !s.animal && !Nat(N::IS_AI_ACTOR_IN_COMBAT, s.a)) Nat(N::TASK_KILL_CHAR, s.a, comp_[j].Cuerpo());  // que se defienda de quien le ha dado
             }
             return;
         }
@@ -283,7 +446,7 @@
         m.cine = cine_ == 1;
         m.muerto = !vivo_;
         bool igual = !memcmp(&m, &mision_, sizeof m);
-        if (igual && ahora - mision_t_ < 3000) return;
+        if (igual && (int32_t)(ahora - mision_t_) < 3000) return;
         if (m.activa != mision_.activa) Log("mision: %s", m.activa ? m.nombre : "fin");
         mision_ = m;
         mision_t_ = ahora;
@@ -294,7 +457,7 @@
     Marcas marcas_{};
     uint32_t marcas_t_ = 0, marcasRev_ = 0;
     void EnviarMarcas(uint32_t ahora) {
-        if (ahora - marcasRev_ < 250) return;
+        if ((int32_t)(ahora - marcasRev_) < 250) return;
         marcasRev_ = ahora;
         auto& v = sonda::g_visto;
         Marcas m{};
@@ -320,7 +483,7 @@
             m.m[m.n++] = {p.icono, donde};
         }
         v.nMarcas = quedan;
-        if (!memcmp(&m, &marcas_, sizeof m) && ahora - marcas_t_ < 3000) return;
+        if (!memcmp(&m, &marcas_, sizeof m) && (int32_t)(ahora - marcas_t_) < 3000) return;
         marcas_ = m;
         marcas_t_ = ahora;
         red_.EnviarMarcas(m);
@@ -364,7 +527,7 @@
     uint32_t ocultar_t_ = 0;
     void OcultarHistoria(uint32_t ahora) {
         if (!MismoModo()) return MostrarHistoria();
-        if (ahora - ocultar_t_ < 500) return;
+        if ((int32_t)(ahora - ocultar_t_) < 500) return;
         ocultar_t_ = ahora;
         mapa::Punto pts[mapa::MAX];
         int np = mapa::Leer(pts, mapa::MAX);
@@ -432,10 +595,10 @@
         if (red_.Anfitrion()) {
             for (auto& s : seres_) if (s.carro && s.id == id) return s.a;
         } else
-            for (auto& c : gente_) if (c.carro && c.id == id) return c.Cuerpo();
+            for (auto& c : gente_) if (c.id == id && (c.carro || c.EsCaballo())) return c.Cuerpo();
         return 0;
     }
-    std::vector<Companero> gente_ = std::vector<Companero>(MAX_GENTE);
+    std::vector<Companero> gente_ = std::vector<Companero>(MAX_SERES + 14);
     std::map<uint16_t, uint32_t> omitidos_;
     std::vector<int> bandos_;
     bool conMundo_ = false, caido_ = false, llevar_ = false;
@@ -453,10 +616,14 @@
             const GenteItem& x = g.g[i];
             Companero* c = nullptr;
             for (auto& y : gente_) if (y.id == x.id) c = &y;
+            if (x.flags & G_FUERA) {
+                if (c) c->Soltar();
+                continue;
+            }
             if (!c) {
                 auto o = omitidos_.find(x.id);
-                if (o != omitidos_.end() && ahora - o->second < 5000) continue;
-                if (!(x.flags & (G_HOSTIL | G_CARRO)) && HayLocal(x.modelo, x.pos, yo)) {  // este juego ya tiene a esa persona ahi
+                if (o != omitidos_.end() && (int32_t)(ahora - o->second) < 5000) continue;
+                if (!(x.flags & (G_HOSTIL | G_CARRO | G_ZOMBI)) && HayLocal(x.modelo, x.pos, yo, ahora)) {  // este juego ya tiene a esa persona ahi
                     omitidos_[x.id] = ahora;
                     continue;
                 }
@@ -480,15 +647,32 @@
             c->Recibir(DeGente(x, g.ms, b, undead_), ahora);
         }
     }
-    bool HayLocal(int modelo, Vec3 p, juego::Actor yo) {
+    std::map<juego::Actor, uint32_t> iguales_, nuevos_;  // los de aqui que tambien estan en el del anfitrion, y cuando se vio a cada uno
+    // Los que solo existen en este juego sobran: si no, uno ve vecinos donde el otro ve zombis. Se respeta al que esta en el mismo
+    // sitio en los dos (un tendero sigue vendiendo), a mi caballo y a todos mientras haya una escena o una mision propia.
+    bool Sobra(juego::Actor a, juego::Actor yo, Vec3 anf, uint32_t ahora) {
+        if (a == juego::g_caballo || a == juego::g_ultimo || a == juego::Montura(yo) || a == Nat(N::GET_ACTORS_HORSE, yo)) return false;
+        bool carro = Nat(N::IS_ACTOR_DRAFT_VEHICLE, a) != 0;
+        if (!carro && Nat(N::IS_ACTOR_VEHICLE, a)) return false;  // trenes
+        if (!Nat(N::IS_ACTOR_ALIVE, a) && !carro) return false;
+        if (!carro && !Nat(N::IS_ACTOR_HORSE, a) && (Nat(N::AI_IS_HOSTILE_OR_ENEMY, a, yo) || sonda::TipoZombi(a) >= 0)) return true;
+        if (cine_ == 1 || control_ != 1 || (guionMision_ && Nat(N::IS_SCRIPT_VALID, guionMision_))) return false;
+        if (carro) for (int k = 0; k < 6; ++k) if (Nat(N::GET_ACTOR_IN_VEHICLE_SEAT, a, k) == yo) return false;
+        if (Nat(N::IS_ACTOR_FLYING, a) || Len(juego::Pos(a) - anf) > 100) return false;  // mas alla el juego del anfitrion no tiene a nadie
+        uint32_t& v = nuevos_[a];
+        if (!v) v = ahora | 1;
+        auto i = iguales_.find(a);
+        return (int32_t)(ahora - v) > 6000 && (i == iguales_.end() || (int32_t)(ahora - i->second) > 12000);
+    }
+    bool HayLocal(int modelo, Vec3 p, juego::Actor yo, uint32_t ahora) {
         for (juego::Actor a : todos_)
-            if (a != yo && juego::Valido(a) && !Nuestro(a) && Nat(N::GET_ACTOR_ENUM, a) == modelo && Len(juego::Pos(a) - p) < 4) return true;
+            if (a != yo && juego::Valido(a) && !Nuestro(a) && Nat(N::GET_ACTOR_ENUM, a) == modelo && Len(juego::Pos(a) - p) < 4) return iguales_[a] = ahora, true;
         return false;
     }
     int ambiente_ = -1;
     uint32_t censo_t_ = 0;
     void Censo(uint32_t ahora) {  // en el registro: que modelos hay y si son de este juego o copias del anfitrion
-        if (ahora - censo_t_ < 30000) return;
+        if ((int32_t)(ahora - censo_t_) < 30000) return;
         censo_t_ = ahora;
         Enumerar();
         std::map<int, int> mios, copias;
@@ -512,11 +696,14 @@
         Log("mundo compartido: %d (gente del juego: %d)", si, ambiente_);
         // al acabar se deja como lo tenia el juego: en Undead Nightmare encenderla sin mas llenaba de vecinos los pueblos
         Nat(N::ENABLE_AMBIENT_SPAWNING, si ? 0 : ambiente_ < 0 ? (int)!undead_ : ambiente_);
-        if (si) return (void)Nat(N::DESTROY_AMBIENT_ACTORS_IF_POSSIBLE);
-        for (auto& c : gente_) c.Soltar();
-        for (auto& c : cadaveres_) if (juego::Valido(c.first)) Nat(N::DESTROY_ACTOR, c.first);
+        if (si) return;  // los que sobran se quitan poco a poco (ver Sobra)
+        for (auto& c : gente_) c.SoltarLuego();
+        copiasObj_.Soltar();
+        for (auto& c : cadaveres_) Companero::QuitarLuego(c.first);
         cadaveres_.clear();
         omitidos_.clear();
+        iguales_.clear();
+        nuevos_.clear();
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (juego::Valido(yo))
             for (int b : bandos_) Nat(N::SET_FACTION_TO_FACTION_DAMAGE_SCALE_FACTOR, b, Nat(N::GET_ACTOR_FACTION, yo), 1.f);
@@ -540,7 +727,7 @@
                 if (g > 0 && Mio(q, yo)) red_.EnviarBala(j, comp_[j].AJugador(g));
             }
         CambiarMundo(mismo && d < (conMundo_ ? 200.f : 160.f));
-        if (conMundo_ && ahora - limpieza_ > 500) {
+        if (conMundo_ && (int32_t)(ahora - limpieza_) > 500) {
             limpieza_ = ahora;
             sonido_.Tick(true, mundo_.sonido);
             if (int b = Nat(N::GET_ACTOR_FACTION, yo); b != bandoAdorno_) {  // las balas de adorno tienen que serlo para el bando de ahora
@@ -550,25 +737,33 @@
             if (mapa::Ambiente() == 1) ambiente_ = 1;
             Nat(N::ENABLE_AMBIENT_SPAWNING, 0);  // algun script puede volver a encenderlo
             Enumerar();
-            for (juego::Actor a : todos_)  // enemigos que solo existirian en este juego
-                if (g_cfg.limpiar && a > 0 && a != yo && juego::Valido(a) && !Nuestro(a) && !Nat(N::IS_ACTOR_HORSE, a) && Nat(N::IS_ACTOR_ALIVE, a) &&
-                    Nat(N::AI_IS_HOSTILE_OR_ENEMY, a, yo))
-                    Nat(N::DESTROY_ACTOR, a), ++quitados_;
+            if (nuevos_.size() > 2000) nuevos_.clear();
+            if (g_cfg.limpiar) for (juego::Actor a : todos_)
+                if (a > 0 && a != yo && juego::Valido(a) && !Nuestro(a) && Sobra(a, yo, h->pos, ahora))
+                    Companero::QuitarLuego(a), ++quitados_;
         }
-        if (conMundo_)
+        if (conMundo_) {
+            copiasObj_.Tick(ahora);
+            for (auto& c : gente_) c.guiado = false;
+            for (auto& c : gente_)  // un caballo con jinete lo lleva el jinete
+                if (c.id && c.Montado() && c.Asiento() == A_CABALLO)
+                    for (auto& cab : gente_) if (cab.id == c.Vehiculo()) cab.guiado = true;
             for (auto& c : gente_) {
                 if (!c.id) continue;
                 Golpe g{(uint16_t)c.id, 0, 0};
                 if (c.MeGolpea(yo, ahora, g)) red_.EnviarGolpe(g);
                 c.Tick(ahora, yo, miPos, undead_, true, Carro(c.Vehiculo()));
+                c.Reservar();
+                if (Ata t; c.PideAta(t)) red_.EnviarAta(t);
                 if (c.Ultimo(ahora)) continue;
                 if (juego::Actor a = c.DejarCuerpo()) cadaveres_.push_back({a, ahora});
                 c.Soltar();
             }
+        }
         for (size_t i = 0; i < cadaveres_.size();) {
             auto [a, t] = cadaveres_[i];
             bool hay = juego::Valido(a);
-            if (hay && cadaveres_.size() <= 25 && ahora - t < 180000 && Len(juego::Pos(a) - miPos) < 120) { ++i; continue; }
+            if (hay && cadaveres_.size() <= 25 && (int32_t)(ahora - t) < 180000 && Len(juego::Pos(a) - miPos) < 120) { ++i; continue; }
             if (hay) Nat(N::DESTROY_ACTOR, a);
             cadaveres_.erase(cadaveres_.begin() + i);
         }
@@ -595,7 +790,7 @@
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (caido_ || !juego::Valido(yo) || cine_ == 1) return;
         if (!deJugador && !red_.Anfitrion() && !conMundo_) return;  // enemigos del anfitrion que aqui ni se ven
-        if (levantadoEn_ && GetTickCount() - levantadoEn_ < 2500) return;  // que no te tumben segun te levantas
+        if (levantadoEn_ && (int32_t)(GetTickCount() - levantadoEn_) < 2500) return;  // que no te tumben segun te levantas
         float v = Nat<float>(N::GET_ACTOR_HEALTH, yo), max = Nat<float>(N::GET_ACTOR_MAX_HEALTH, yo);
         if (v <= 0) return;
         if (++heridas_ <= 300) Log("herido por %s: %.1f (vida %.0f/%.0f)", deJugador ? "un jugador" : "un enemigo", d, v, max);
@@ -626,21 +821,21 @@
         Nat(N::SET_ACTOR_HEALTH, yo, Nat<float>(N::GET_ACTOR_MAX_HEALTH, yo) * vida);
     }
     void Caida(uint32_t ahora, juego::Actor yo, const Estado* h) {
-        if (caido_ && ahora - caidoDesde_ > 30000) {
+        if (caido_ && (int32_t)(ahora - caidoDesde_) > 30000) {
             Levantar(0.5f);
             if (h && !(h->flags & F_MUERTO)) IrConAnfitrion(yo, *h);
         }
     }
     void CaidaAnfitrion(uint32_t ahora) {  // al anfitrion solo lo tumba el fuego amigo
-        if (caido_ && ahora - caidoDesde_ > 30000) Levantar(0.5f);
+        if (caido_ && (int32_t)(ahora - caidoDesde_) > 30000) Levantar(0.5f);
     }
     void AyudarCaidos(uint32_t ahora, Vec3 miPos) {  // quedarse 4 s junto a un companero caido lo levanta
         int j = -1;
         if (!caido_ && vivo_)
             for (int i = 0; i < MAX_JUGADORES; ++i)
-                if (comp_[i].Vivo() && comp_[i].Caido() && Len(comp_[i].Donde() - miPos) < 3) j = i;
+                if (comp_[i].Presente() && comp_[i].Caido() && Len(comp_[i].Donde() - miPos) < 3) j = i;
         if (j != levantando_) levantando_ = j, junto_ = ahora;
-        if (j >= 0 && ahora - junto_ > 4000) red_.EnviarLevanta(j), junto_ = ahora;
+        if (j >= 0 && (int32_t)(ahora - junto_) > 4000) red_.EnviarLevanta(j), junto_ = ahora;
     }
     Mision misionAnf_{};
     char textoObj_[160]{};
@@ -673,7 +868,7 @@
         else if (levantando_ >= 0) t = F("Levantando a {}...", red_.nombres[levantando_]);
         else {
             for (int i = 0; i < MAX_JUGADORES; ++i)
-                if (comp_[i].Vivo() && comp_[i].Caido()) t = F("{} ha caído: quédate a su lado y se levantará", red_.nombres[i]);
+                if (comp_[i].Presente() && comp_[i].Caido()) t = F("{} ha caído: quédate a su lado y se levantará", red_.nombres[i]);
             if (t.empty() && !red_.Anfitrion()) {
                 if (misionAnf_.muerto) t = F("{} ha muerto: espera a que vuelva", anf);
                 else if (misionAnf_.cine) t = F("{} está viendo una escena", anf);
@@ -688,14 +883,14 @@
         Vec3 ojo, dir;
         if (!juego::Valido(yo) || !juego::Camara(yo, ojo, dir)) return;
         for (int i = 0; i < MAX_JUGADORES; ++i) {
-            if (!comp_[i].Vivo() || red_.nombres[i].empty()) continue;
-            Vec3 p = juego::Pos(comp_[i].Cuerpo()) + Vec3{0, comp_[i].Montado() ? 2.9f : 2.1f, 0}, d = p - ojo;
+            if (!comp_[i].Presente() || red_.nombres[i].empty()) continue;
+            Vec3 p = (comp_[i].Vivo() && juego::Valido(comp_[i].Cuerpo()) ? juego::Pos(comp_[i].Cuerpo()) : comp_[i].Donde()) + Vec3{0, comp_[i].Montado() ? 2.9f : 2.1f, 0}, d = p - ojo;
             float lejos = Len(d);
             if (d.x * dir.x + d.y * dir.y + d.z * dir.z < 0.2f * lejos || lejos > 150) continue;  // detras de la camara
             juego::Vector v(p);
             alignas(16) float x[4]{}, y[4]{};
             Nat(N::_TRANSFORM_WORLD_TO_SCREEN, v.Ptr(), (const void*)x, (const void*)y);
-            if (GetTickCount() - avisoNombre_ > 30000) {  // para saber por el registro si sale y donde
+            if ((int32_t)(GetTickCount() - avisoNombre_) > 30000) {  // para saber por el registro si sale y donde
                 avisoNombre_ = GetTickCount();
                 Log("nombres: jugador %d a %.1f m, pantalla %.3f %.3f, sentido de la camara %d", i, lejos, x[0], y[0], juego::g_sentidoCam);
             }

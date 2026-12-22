@@ -17,6 +17,8 @@ $casos = @(
   @('S_anf2',  "modo=menu", '14 0 0 30 0 9', 105, "1000 tecla F7`n1300 ir Crear`n1500 ir Jugadores`n1700 ir Jugadores`n1800 ir Fuego`n1950 foto crear`n2000 ir Empezar"),
   @('M_anf', "modo=anfitrion`npuerto=27960`nclave=m", '24 0 0 30 0 9', $null, $null, $null, $null, 1),
   @('M_inv', "modo=invitado`npuerto=27960`nclave=m", '24 0 0 28 0.6 9', $null, $null, $null, $null, 2),
+  @('T_anf', "modo=anfitrion`npuerto=27965`nclave=t", '26 0 0 30 0 9', $null, $null, $null, $null, 1),
+  @('T_inv', "modo=invitado`npuerto=27965`nclave=t", '24 0 0 28 0.6 9', $null, $null, $null, $null, 7),
   @('R_anf', "modo=menu", '26 0 0 1.2 0 9', 107, "1000 tecla F7`n1300 ir Crear`n1600 ir Empezar`n2200 foto sala`n2500 tecla F7`n16000 foto a`n17000 foto b`n17800 foto c`n18600 foto d`n19500 foto e", '', '', 1),
   @('F_anf', "modo=anfitrion`npuerto=27970`nclave=f`nfuego_amigo=1", '22 0 0 1.2 0 9', $null, $null, $null, $null, 3),
   @('F_inv', "modo=invitado`npuerto=27970`nclave=f", '22 0 0 1.2 0.05 9', $null, $null, $null, $null, 4),

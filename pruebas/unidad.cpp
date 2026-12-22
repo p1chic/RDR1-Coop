@@ -31,7 +31,10 @@ int main() {
     OK(!gestos::Listo() && !gestos::Peleando(1) && !gestos::Poner(1, e));  // sin el juego delante no toca nada
     Gente g{}; g.n = 2; g.g[0].id = 1; g.g[1].id = 2; int bg = CAB_GENTE + 2 * (int)sizeof(GenteItem);
     OK(sizeof(Cabecera) + sizeof(Gente) <= 1200); OK(GenteValida(g, bg)); OK(!GenteValida(g, bg - 1)); g.n = 200; OK(!GenteValida(g, CAB_GENTE + 200 * (int)sizeof(GenteItem)));
-    g.n = 2; g.g[1].pos.y = NAN; OK(!GenteValida(g, bg)); g.g[1].pos.y = 0; g.g[1].blanco = 9; OK(!GenteValida(g, bg)); OK(!GolpeValido({1, INFINITY, 0})); OK(!GolpeValido({1, -5, 0}));
+    g.n = 2; g.g[1].pos.y = NAN; { int malos = 0; Gente h = g; OK(GenteValida(h, bg, &malos) && h.n == 1 && h.g[0].id == 1 && malos == 1); h = g; h.g[1].pos.y = 0; h.g[1].blanco = 9; OK(GenteValida(h, bg) && h.n == 1); h = g; h.g[0].modelo = -1; h.g[1].pos.y = 0; OK(GenteValida(h, bg) && h.n == 1 && h.g[0].id == 2); } g.g[1].pos.y = 0; OK(!GolpeValido({1, INFINITY, 0})); OK(!GolpeValido({1, -5, 0}));
+    { Objetos l{}; l.n = 1; l.o[0].id = 1; strcpy_s(l.o[0].nombre, "gatling01x"); int bo = 1 + (int)sizeof(ObjetoItem);
+      OK(sizeof(Cabecera) + sizeof(Objetos) <= 1200); OK(ObjetosValidos(l, bo)); OK(!ObjetosValidos(l, bo - 1)); l.o[0].nombre[2] = '/'; OK(!ObjetosValidos(l, bo)); memset(l.o[0].nombre, 'a', sizeof l.o[0].nombre); OK(!ObjetosValidos(l, bo)); strcpy_s(l.o[0].nombre, "x"); l.o[0].ori.y = NAN; OK(!ObjetosValidos(l, bo)); l.o[0].ori.y = 0; l.o[0].clase = O_NUM; OK(!ObjetosValidos(l, bo)); }
+    { GenteItem q{}; q.id = 5; q.montura = q.arma = -1; q.vehiculo = 7; q.asiento = A_CABALLO; OK(DeGente(q, 5, {}, true).flags & F_MONTADO); q.asiento = 1; OK(!(DeGente(q, 5, {}, true).flags & F_MONTADO)); }
     OK(RumboA8(-90) == 192 && RumboA8(360) == 0 && RumboA8(359.9f) == 255); OK(DeGente(g.g[0], 5, {0, 0, 10}, true).mira.z == 1);
     { DeadEye q; float f[2] = {0.2f, 0.1f}; q.Poner(true, f); OK(f[0] == 0.98f && f[1] == 0.98f); f[1] = 0.3f; q.Poner(true, f); OK(f[1] == 0.98f); q.Poner(false, f); OK(f[0] == 0.2f && f[1] == 0.3f);
       float r[2] = {0, 5}; q.Poner(true, r); OK(r[0] == 0 && r[1] == 5); q.Poner(true, nullptr); q.Tick(true, 1000); OK(true); }

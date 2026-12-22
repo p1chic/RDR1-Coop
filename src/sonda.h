@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include "log.h"
+#include "objetos.h"
 
 struct CtxNativa {  // lo que recibe un handler: resultado y argumentos de 8 bytes
     uint64_t* ret;
@@ -13,7 +14,7 @@ struct CtxNativa {  // lo que recibe un handler: resultado y argumentos de 8 byt
 using Handler = void (*)(CtxNativa*);
 
 namespace sonda {
-enum Que { TEXTO, ENTERO, MARCA, ZOMBI };
+enum Que { TEXTO, ENTERO, MARCA, ZOMBI, OBJETO };
 struct Punto {
     const char* nombre;
     uint32_t rva;
@@ -34,6 +35,11 @@ inline Punto g_puntos[] = {
     {"marca", 0x653B90, 5, {0x48, 0x89, 0x5C, 0x24, 0x10}, 0, MARCA, nullptr},
     {"mover marca", 0x653CD0, 7, {0x48, 0x8B, 0x41, 0x10, 0x4C, 0x8B, 0xC9}, 1, MARCA, nullptr},
     {"convertir en zombi", 0x232770, 6, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20}, 0, ZOMBI, nullptr},
+    {"objeto", 0x22C210, 8, {0x4C, 0x8B, 0xDC, 0x53, 0x48, 0x83, 0xEC, 0x70}, O_PROP, OBJETO, nullptr},
+    {"objeto por numero", 0x22C290, 5, {0x48, 0x89, 0x5C, 0x24, 0x10}, O_PROP + 8, OBJETO, nullptr},
+    {"punto de uso", 0x22BE70, 9, {0x40, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00}, O_USO, OBJETO, nullptr},
+    {"punto de uso por numero", 0x22C020, 11, {0x4C, 0x8B, 0xDC, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00}, O_USO + 8, OBJETO, nullptr},
+    {"conjunto de objetos", 0x22C1A0, 6, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x50}, O_CONJUNTO, OBJETO, nullptr},
 };
 constexpr int NUM = sizeof g_puntos / sizeof *g_puntos;
 
@@ -122,6 +128,19 @@ inline void Entra(int i, CtxNativa* c) {
             if (g_nZombis <= 20) Log("SONDA zombi: actor %d convertido con %d", a, t);
         }
         return p.original(c);
+    }
+    if (p.que == OBJETO) {  // capa, nombre, recurso (texto o numero), x y, z, rumbo x y, rumbo z, choca
+        float v[8];
+        char t[200]{};
+        bool porNumero = p.arg >= 8, choca = p.arg % 8 == O_PROP && (int)c->args[7] != 0;
+        uint32_t id = porNumero ? (uint32_t)c->args[2] : 0;
+        bool nuestro = false, ok = porNumero || CopiarTexto(c, 2, t, sizeof t);
+        char q[8]{};
+        if (CopiarTexto(c, 1, q, sizeof q)) nuestro = !strncmp(q, "coop_o", 6);
+        memcpy(v, &c->args[3], 8), memcpy(v + 2, &c->args[4], 4), memcpy(v + 3, &c->args[5], 8), memcpy(v + 5, &c->args[6], 4);
+        p.original(c);
+        if (ok && !nuestro) objetos::Anotar(Resultado(c), (uint8_t)(p.arg % 8), porNumero ? nullptr : t, id, v, v + 3, choca);
+        return;
     }
     if (g_propio) return p.original(c);
     if (g_callar && (i == 3 || i == 4)) return;

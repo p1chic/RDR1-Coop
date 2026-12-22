@@ -18,7 +18,7 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.12.0"
+#define COOP_VERSION "0.13.0"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
@@ -47,6 +47,7 @@ static void LeerConfig(HMODULE self) {
     g_cfg.tecla = i("tecla_menu", VK_F7, 1, 254);
     g_cfg.puerto = i("puerto", 27910, 1024, 65535);
     g_cfg.modelo = i("modelo", 547, 0, 1999);
+    if (g_cfg.modelo == 1281) g_cfg.modelo = MARSTON;  // hasta la 0.12.0 la lista ofrecia ese por error
     g_cfg.fantasmas = i("fantasmas", 1, 1, MAX_JUGADORES - 1);
     g_cfg.retraso = i("retraso", 3000, 500, 20000);
     g_cfg.sonda = i("sonda", 1, 0, 1);
@@ -140,8 +141,31 @@ public:
 
     void Reiniciar() { reinicio_ = true; }  // el juego recargo la partida
 
+    // Para saber por el registro si un tiron es del mod o del juego
+    double antesT_ = 0;
+    unsigned tirones_ = 0;
+    static double Ms() {
+        static LARGE_INTEGER f{};
+        LARGE_INTEGER t;
+        if (!f.QuadPart) QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&t);
+        return t.QuadPart * 1000.0 / f.QuadPart;
+    }
     void Tick() {
-        uint32_t ahora = GetTickCount();
+        double t0 = Ms(), hueco = antesT_ > 0 ? t0 - antesT_ : 0;
+        Companero::NuevoFotograma();
+        Hacer();
+        double t1 = Ms();
+        antesT_ = t1;
+        if ((t1 - t0 > 8 || (hueco > 80 && hueco < 3000)) && enRed_ && red_.Conectado() && ++tirones_ <= 400) {
+            const Estado* h = comp_[red_.Anfitrion() ? 1 : 0].Ultimo(GetTickCount());
+            Log("tiron: mod %.1f ms, juego %.0f ms (creados %d, quitados %d, por quitar %d, mundo %d, a %.0f m)", t1 - t0, hueco, Companero::creadas, Companero::quitadas, (int)Companero::sobran.size(), conMundo_, h ? Len(h->pos - antes_) : -1.f);
+        }
+    }
+
+private:
+    void Hacer() {
+        uint32_t ahora = GetTickCount() | 1;  // impar: 0 significa "nunca" en las marcas de tiempo
         if (reinicio_) {
             reinicio_ = false;
             Limpiar();
@@ -166,7 +190,9 @@ public:
             if (juego::LeerLocal(yo, SoloUndead(g_cfg.modelo) && !undead_ ? MODELO_SEGURO : g_cfg.modelo, ahora, e)) {
                 undead_ = e.flags & F_UNDEAD;
                 if (caido_) e.flags |= F_CAIDO;
-                if (enRed_ && red_.Conectado()) MiCarro(yo, e);
+                e.atado = Nat(N::IS_ACTOR_HOGTIED, yo) != 0;
+                if (e.atado) e.flags &= ~F_TIRADO;  // atado tambien esta por los suelos, pero su copia se ata, no se tumba
+                if (enRed_ && red_.Conectado()) MiCarro(yo, e), MiCarga(yo, e);
                 if (fantasma_ && Len(e.pos - antes_) > 15) Limpiar();  // reaparicion: no repetir lo de antes
                 antes_ = e.pos;
                 VigilarVida(yo, e);
@@ -194,12 +220,16 @@ public:
             if (red_.Anfitrion()) CaidaAnfitrion(ahora), MundoAnfitrion(ahora, yo, p), MisionAnfitrion(ahora);
             else MundoInvitado(ahora, yo, p);
             AyudarCaidos(ahora, p);
+            TomarCaballo(ahora, yo);
         } else MisionAnfitrion(ahora);  // en solitario, para el estado de Discord
         for (auto& c : comp_) {
             c.Vulnerable(enRed_ && (red_.Anfitrion() || Fuego()));
             c.Tick(ahora, yo, p, undead_, control_ == 1 || bloqueado_, Carro(c.Vehiculo()));
-            n += c.Vivo();
+            c.Reservar();
+            if (Ata t; c.PideAta(t) && enRed_ && red_.Conectado()) red_.EnviarAta(t);
+            n += c.Presente();
         }
+        if (enRed_ && red_.Conectado()) Cargas(ahora);
         Puntos(ahora);
         if (enRed_ && red_.Conectado()) Censo(ahora);
         if (ahora - info_ >= 5000) {
@@ -210,6 +240,14 @@ public:
             for (auto& c : gente_) g += c.Vivo();
             if (punteria_.disparos || punteria_.bajas) Log("  punteria: disparos=%d aciertos=%d bajas=%d", punteria_.disparos, punteria_.aciertos, punteria_.bajas);
             if (enRed_) Log("  mundo: propios=%d refuerzos=%u bajas_ajenas=%u copias=%d quitados=%u zombis=%u azuzados=%u cadaveres=%d", (int)seres_.size(), refuerzos_, bajas_, g, quitados_, sonda::g_nZombis, azuzados_, (int)cadaveres_.size());
+            if (enRed_ && red_.Conectado()) {
+                if (red_.Anfitrion()) Log("  reparto: envio %d personajes", enviados_);
+                else Log("  reparto: listas recibidas=%u ilegibles=%u personajes descartados=%d", red_.genteLlega, red_.genteRota, red_.genteMala);
+            }
+            float peor = 0, suma = 0;
+            unsigned saltos = 0;
+            for (auto& c : gente_) if (c.Vivo()) suma += c.error, peor = (std::max)(peor, c.errorMax), saltos += c.saltos, c.errorMax = 0;
+            if (g) Log("  copias: a %.2f m de su sitio de media, %.2f la peor, saltos=%u, objetos=%d", suma / g, peor, saltos, copiasObj_.Hay());
             for (int i = 0; i < MAX_JUGADORES; ++i)
                 if (comp_[i].Vivo()) {
                     Log("  companero %d: error=%.2f max=%.2f saltos=%u", i, comp_[i].error, comp_[i].errorMax, comp_[i].saltos);
@@ -229,6 +267,15 @@ private:
         for (int& b : punto_) b = 0;
         puestas_ = {};
         cadaveres_.clear();
+        copiasObj_.Olvidar();
+        fuera_.clear();
+        for (auto& g : cargas_) g = {};
+        miCarga_ = 0;
+        atadoEn_ = 0;
+        Companero::sobran.clear();
+        nuevos_.clear();
+        iguales_.clear();
+        juego::g_caballo = juego::g_ultimo = 0;
         seres_.clear();  // el juego ya se los ha llevado con la recarga
         conMundo_ = caido_ = false;
         for (auto& r : fan_.r) r = fan_.w;
@@ -356,6 +403,17 @@ extern "C" __declspec(dllexport) void PruebaSonda(int que, const char* t, uint64
     if (que == 9) a[0] = 103, a[1] = 1241;
     CtxNativa c{r, 8, a};
     sonda::g_puntos[que].original = [](CtxNativa* x) { *x->ret = 42; };
+    sonda::Entra(que, &c);
+}
+
+extern "C" __declspec(dllexport) void PruebaObjeto(int que, const char* nombre, const char* ruta, float* p, int num) {
+    if (GetModuleHandleW(L"RDR.exe")) return;
+    static int n;
+    n = num;
+    uint64_t a[8]{9, (uint64_t)nombre, (uint64_t)ruta}, r = 0;
+    memcpy(&a[3], p, 8), memcpy(&a[4], p + 2, 4), memcpy(&a[5], p + 3, 8), memcpy(&a[6], p + 5, 4);
+    CtxNativa c{&r, 8, a};
+    sonda::g_puntos[que].original = [](CtxNativa* x) { *x->ret = n; };
     sonda::Entra(que, &c);
 }
 

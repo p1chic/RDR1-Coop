@@ -95,7 +95,7 @@ inline bool Tirado(Actor a, uint32_t ahora) {
     static bool visto = false;
     if (!Nat(N::IS_ACTOR_RAGDOLL, a)) return visto = true, desde = 0, false;
     if (!desde) desde = ahora | 1;
-    return visto && ahora - desde > 250 && ahora - desde < 10000;
+    return visto && (int32_t)(ahora - desde) > 250 && (int32_t)(ahora - desde) < 10000;
 }
 inline void ApuntarA(Actor a, Vec3 p, float seg) {
     Vector v(p);
@@ -119,7 +119,7 @@ inline bool Cargado(int modelo) {
     }
     uint32_t ahora = GetTickCount();  // cada peticion suma en un contador del juego: no se pide en cada fotograma
     Pedido& p = g_pedidos[modelo];
-    if (!p.veces || ahora - p.pedido > 3000) Nat(N::STREAMING_REQUEST_ACTOR, modelo, 1, 0), p.pedido = ahora, ++p.veces;
+    if (!p.veces || (int32_t)(ahora - p.pedido) > 3000) Nat(N::STREAMING_REQUEST_ACTOR, modelo, 1, 0), p.pedido = ahora, ++p.veces;
     p.uso = ahora;
     return false;
 }
@@ -144,6 +144,17 @@ inline Actor Crear(int modelo, const char* nombre, Vec3 p, float rumbo, int vari
     return Valido(a) ? a : 0;
 }
 
+// El caballo de este jugador: en el que va; a pie, el ultimo en que monto mientras este a mano y, si no, el que acude al silbido.
+inline Actor g_ultimo = 0, g_caballo = 0;
+inline Actor MiCaballo(Actor yo, Actor montado) {
+    if (montado) return g_caballo = g_ultimo = montado;
+    Vec3 p = Pos(yo);
+    auto cerca = [&](Actor a, float d) { return Valido(a) && Nat(N::IS_ACTOR_HORSE, a) && Len(Pos(a) - p) < d; };
+    if (cerca(g_ultimo, 40)) return g_caballo = g_ultimo;
+    for (Actor a : {(Actor)Nat(N::GET_ACTORS_HORSE, yo), (Actor)Nat(N::GET_MOST_RECENT_MOUNT, yo), g_ultimo})
+        if (cerca(a, 200)) return g_caballo = a;
+    return g_caballo = 0;
+}
 inline int Variante(Actor a) { return std::clamp((int)Nat(N::GET_CURRENT_ACTOR_ENUM_VARIATION, a), 0, 255); }
 inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     e = {};
@@ -153,10 +164,14 @@ inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     e.vida = Nat<float>(N::GET_ACTOR_HEALTH, yo);
     e.modelo = (int16_t)modelo;
     e.montura = -1;
-    if (Actor m = Montura(yo)) {
+    Actor monta = Montura(yo);
+    if (Actor m = MiCaballo(yo, monta)) {
         e.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
-        e.flags |= F_MONTADO;
+        e.cab = Pos(m);
+        e.cabRumbo = Nat<float>(N::GET_HEADING, m);
+        e.cabMuerto = !Nat(N::IS_ACTOR_ALIVE, m);
     }
+    if (monta) e.flags |= F_MONTADO;
     if (Nat(N::GET_ACTOR_ENUM, yo) == modelo) e.variante = (uint8_t)Variante(yo);
     if (Tirado(yo, ahora)) e.flags |= F_TIRADO;
     int arma = Nat(N::GET_WEAPON_IN_HAND, yo);
@@ -166,10 +181,10 @@ inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     if (Nat(N::IS_PLAYER_WEAPON_ZOOMED, yo)) e.flags |= F_APUNTA;
     if (!Nat(N::IS_ACTOR_ALIVE, yo)) e.flags |= F_MUERTO;
     if (Nat(N::IS_DLC_ZOMBIEPACK_ACTIVE)) e.flags |= F_UNDEAD;
-    Actor anda = e.montura >= 0 ? Montura(yo) : yo;
+    Actor anda = monta ? monta : yo;
     e.paso = (uint8_t)std::clamp((int)Nat(N::GET_ACTOR_GAIT_TYPE, anda), 0, 4);
     if (Nat(N::IS_ACTOR_RELOADING, yo)) e.gesto = GE_RECARGA;
-    else if (e.montura >= 0 || Nat(N::IS_ACTOR_INSIDE_VEHICLE, yo)) e.gesto = GE_NADA;
+    else if (monta || Nat(N::IS_ACTOR_INSIDE_VEHICLE, yo)) e.gesto = GE_NADA;
     else if (Nat(N::IS_ACTOR_JUMPING, yo)) e.gesto = GE_SALTO;
     else if (Nat(N::IS_ACTOR_USING_LEDGE, yo)) e.gesto = GE_TREPA;
     else if (Nat(N::IS_ACTOR_ON_LADDER, yo)) e.gesto = GE_ESCALERA;

@@ -68,7 +68,7 @@ int main(int, char** v) {
     if (!((bool (*)())GetProcAddress(h, "FakeRegistered"))()) return 3;
     CreateThread(nullptr, 0, Run, (LPVOID)GetProcAddress(h, "FakeRun"), 0, nullptr);
     Sleep(atoi(v[1]) * 1000);
-    char b[900];
+    char b[1500];
     ((void (*)(char*, int))GetProcAddress(h, "FakeInfo"))(b, sizeof b);
     if (FILE* f = fopen("fin.txt", "w")) { fputs(b, f); fprintf(f, " clics_al_juego=%d cursor=%d/%d", g_alJuego, g_curMin, g_curFin); fclose(f); }
     ExitProcess(0);

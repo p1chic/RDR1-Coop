@@ -16,9 +16,44 @@ static int g_montados, g_vestidos, g_zombis, g_melee;
 static int g_nodosPuestos, g_nodoMal, g_recargas, g_guarda, g_saca, g_nodosDistintos;
 static float Seg();
 static Main g_main;
-static A g_a[128];
+static A g_a[512];
 static int g_mundo, g_heridas, g_hechas, g_matados, g_objetivos, g_ambiente = 1, g_puestaMal; static bool g_script; static std::string g_obj; static float g_minVida = 100;
-#define NA 128
+#define NA 512
+// Cadaveres (1000 + quien era), objetos puestos (1600 en adelante) y contadores de la sincronizacion de todo lo que hay
+static bool g_atado[NA]; static int g_carga[NA], g_atados, g_sueltas, g_cargados, g_yoAtado, g_atadoMax;
+static bool g_noMonta[NA]; static int g_robos, g_vetos;
+static bool g_cad[NA], g_obj16[100], g_pideObj; static std::string g_cadNom[NA]; static int g_nObj, g_objMax, g_dobles, g_cadaveres, g_creaF, g_borraF, g_creaMax, g_borraMax, g_gente, g_genteMax, g_sueltoN, g_jinete, g_pajaro, g_propio = -1, g_mio, g_sinCab;
+extern "C" X int PruebaCadaver(int a) { return a > 0 && a < NA && g_cad[a] ? 1000 + a : 0; }
+static void Recuento(float s) {
+    g_creaMax = max(g_creaMax, g_creaF); g_borraMax = max(g_borraMax, g_borraF); g_creaF = g_borraF = 0;
+    int gente = 0, jin = 0; bool suelto = false, pajaro = false, propio = false;
+    for (int i = 2; i < NA; ++i) {
+        A& a = g_a[i];
+        if (!a.vivo) continue;
+        if (a.vida > 0) a.mu = 0; else if (!a.mu) a.mu = GetTickCount();
+        if (a.nom.rfind("coop_j", 0) == 0) {
+            int n = 1;
+            for (int k = 0; k < NA; ++k) n += k != i && ((g_a[k].vivo && g_a[k].nom == a.nom) || (g_cad[k] && g_cadNom[k] == a.nom));
+            g_dobles = max(g_dobles, n);
+            if (a.mu && GetTickCount() - a.mu > 2000) g_cad[i] = true, g_cadNom[i] = a.nom, a.vivo = false, ++g_cadaveres;  // como el juego: otro objeto
+        }
+        if (a.nom.rfind("coop_c", 0) == 0 && a.modelo == 930 && s > 15) suelto = true;
+        if (a.nom.rfind("coop_g", 0) == 0) { ++gente; jin += a.modelo == 402 && a.monta && g_a[a.monta].modelo == 931; pajaro |= a.modelo == 960; }
+        if (a.npc && a.modelo == 403) propio = true;
+    }
+    for (int i = 2; g_mundo == 2 && s > 11.5f && s < 13 && i < NA; ++i) if (g_a[i].vivo && g_a[i].modelo == 930 && !g_noMonta[i]) ++g_robos;  // con el jinete encima no se debe poder
+    { static int paso; auto busca = [](int mod, const char* nom) { for (int i = 2; i < NA; ++i) if (g_a[i].vivo && g_a[i].vida > 0 && (mod ? g_a[i].modelo == mod : g_a[i].nom == nom)) return i; return 0; };
+      // el anfitrion ata al 404 y lo lleva al hombro; el invitado ata al 405 y lo lleva; el 4 ata al anfitrion y el 6 lo intenta sin fuego amigo
+      int q = g_mundo == 1 ? busca(404, "") : g_mundo == 2 || g_mundo == 7 ? busca(405, "") : 0;
+      if (q && s > 5 && paso == 0) g_atado[q] = true, ++paso;
+      if (q && s > 7 && paso == 1) g_carga[1] = q, ++paso;
+      if (q && s > 9 && paso == 2) g_carga[1] = 0, ++paso;
+      if (g_carga[1] && g_a[g_carga[1]].vivo) memcpy(g_a[g_carga[1]].p, g_a[1].p, 12);
+      if ((g_mundo == 4 || g_mundo == 6) && s > 18 - (g_mundo == 6 ? 8 : 0) && paso == 0) if (int j = busca(0, "coop_j0")) g_atado[j] = true, ++paso;
+      int n = 0; for (int i = 1; i < NA; ++i) { if (!g_a[i].vivo) g_atado[i] = false, g_carga[i] = 0; n += g_atado[i]; }
+      g_atadoMax = max(g_atadoMax, n); g_yoAtado |= g_atado[1]; }
+    g_gente = gente; g_genteMax = max(g_genteMax, gente); g_jinete += jin; g_sueltoN += suelto; g_pajaro += pajaro; g_propio = propio;
+}
 static int g_blips[64], g_marcas, g_maxMarcas, g_marcados, g_sentados, g_tiros; static int g_quietos, g_sueltos, g_reinicios, g_posturas; static int g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado; static bool g_oculto; static float g_px[64]; static float g_marcaX, g_peorCarro; static bool g_marcaAnf;
 extern "C" X WORD FakeMando = 0;  // lo lee el xinput1_4 falso
 static void Cam(float* c, float* d);
@@ -118,6 +153,11 @@ extern "C" X void FakeRun(int crash, int undead, float radio, float fase, int ho
     auto pon = [](int i, int mod, float x, float z, int bando, bool en) { A& a = g_a[i]; a = A{}; a.vivo = a.npc = true; a.modelo = mod; a.p[0] = x; a.p[1] = 5; a.p[2] = z; a.bando = bando; a.enemigo = en; };
     if (g_mundo == 1) { for (int i = 0; i < 4; ++i) pon(100 + i, 300 + i % 2, -5.f + 3 * i, 4, 7, true); pon(104, 400, 3, -3, 3, false);
         pon(110, 1100, -8, 8, 3, false); pon(111, 900, -8, 11, 3, false); pon(112, 401, -8, 8, 3, false); g_a[111].tira = 110; g_a[112].en = 110; }
+    if (g_mundo == 1) {  // un caballo suelto, un ciervo, un pajaro, uno a caballo y muchos animales mas: todo tiene que llegar
+        pon(113, 932, 6, 9, 3, false); pon(114, 950, 9, 9, 3, false); pon(115, 402, 12, 9, 3, false); pon(116, 931, 12, 9, 3, false); pon(117, 960, 5, 12, 3, false); pon(118, -1, 5, 6, 3, false); pon(119, 404, 7, 4, 3, false); pon(120, 405, 9, 4, 3, false); g_a[115].monta = 116;
+        for (int i = 0; i < 60; ++i) pon(130 + i, 951, 40 * cosf(i * .1f), 40 * sinf(i * .1f), 3, false);
+    }
+    if (g_mundo == 2) pon(102, 403, -4, -4, 3, false);
     if (g_mundo == 2) { pon(100, 400, 3.5f, -3, 3, false); pon(101, 310, 6, 6, 7, true); }
     g_main();
 }
@@ -180,7 +220,7 @@ X int worldGetAllActors(int* o, int max) { int n = 0; for (int i = 1; i < NA && 
 // Lo que pasa solo en el mundo falso: el jugador 2 dispara a copias y los bandidos del anfitrion a los companeros
 static void Vida(float s) {
     static DWORD ult; DWORD t = GetTickCount();
-    if (!g_mundo || t - ult < 400) return;
+    if (!g_mundo || g_mundo == 7 || t - ult < 400) return;
     ult = t;
     g_minVida = min(g_minVida, g_a[1].vida);
     // 3 = anfitrion y 4 = invitado que se disparan; 5 y 6 igual, pero con el fuego amigo quitado
@@ -205,7 +245,7 @@ static void Vida(float s) {
     }
 }
 extern "C" X bool FakeRegistered() { return g_main != nullptr; }
-extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d montados=%d vestidos=%d zombis=%d melee=%d gestos=%d/%d mal=%d recargas=%d guarda=%d saca=%d sonido=%d/%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, g_montados, g_vestidos, g_zombis, g_melee, g_nodosPuestos, g_nodosDistintos, g_nodoMal, g_recargas, g_guarda, g_saca, g_sonido, g_sonidoPuesto, Modelos().c_str()); }
+extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d montados=%d vestidos=%d zombis=%d melee=%d gestos=%d/%d mal=%d recargas=%d guarda=%d saca=%d sonido=%d/%d | dobles=%d cadaveres=%d gente=%d/%d crea=%d borra=%d suelto=%d jinete=%d pajaro=%d propio=%d objetos=%d/%d caballo_anf=%d robos=%d vetos=%d ata=%d/%d desata=%d carga=%d yoatado=%d | modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, g_montados, g_vestidos, g_zombis, g_melee, g_nodosPuestos, g_nodosDistintos, g_nodoMal, g_recargas, g_guarda, g_saca, g_sonido, g_sonidoPuesto, g_dobles, g_cadaveres, g_gente, g_genteMax, g_creaMax, g_borraMax, g_sueltoN, g_jinete, g_pajaro, g_propio, [] { int n = 0; for (bool b : g_obj16) n += b; return n; }(), g_nObj, (int)g_a[113].vivo, g_robos, g_vetos, g_atados, g_atadoMax, g_sueltas, g_cargados, g_yoAtado, Modelos().c_str()); }
 X void scriptRegister(HMODULE, Main m) { g_main = m; }
 X void scriptWait(DWORD) {
     Sleep(8);
@@ -218,7 +258,10 @@ X void scriptWait(DWORD) {
     float s = (t - g_t0) / 1000.f;  // el jugador da vueltas, se para 3 s y sigue
     float av = s < 6 ? s : s < 9 ? 6 : s - 3, w = g_fase + av * 4.f / g_radio;
     g_w = w;
+    if (g_mundo == 7 && s > 12 && s < 16) g_a[1].p[0] = 300;  // se aleja y vuelve
+    else
     g_a[1].p[0] = g_radio * cosf(w); g_a[1].p[2] = g_radio * sinf(w); g_a[1].r = fmodf(w * 57.3f, 360.f);
+    Recuento(s);
     Vida(s);
     Carros(s, dt);
     if (g_mundo == 1) {
@@ -232,6 +275,11 @@ X void scriptWait(DWORD) {
         static bool z; if (s > 5 && !z) z = true, llama(9, "");  // un guion convierte en zombi al 103
         if (s > 11 && paso == 3) punto[0] = 70, llama(8, (const char*)punto), ++paso;
         if (s > 17) g_marcaAnf = false;
+        static bool ob; if (s > 3 && !ob) {
+            ob = true; auto f = (void (*)(int, const char*, const char*, float*, int))GetProcAddress(GetModuleHandleA("RDR1Coop.asi"), "PruebaObjeto");
+            float p[6] = {10, 5, 10, 0, 90, 0}, q[6] = {12, 5, 10, 0, 90, 0}, l[6] = {900, 5, 10, 0, 90, 0};
+            if (f) f(12, "gat", "$/content/gringo/gatling_gringo", p, 1500), f(10, "caja", "$/tune/props/caja01x", q, 1501), f(10, "lejos", "$/tune/props/lejos01x", l, 1502), f(10, "coop_o9", "$/tune/props/nuestro01x", q, 1503);
+        }
     }
     for (int i = 2; i < NA; ++i) if (g_a[i].vivo && !g_a[i].npc && g_a[i].bando != 7) {  // nacen enemigos y a los 8 s el jugador vuelve a asustarlos
         if (g_a[i].enemigo) g_hostil_ms += (int)(dt * 1000);
@@ -266,10 +314,27 @@ X uint64_t* nativeCall() {
         case N::IS_AI_ACTOR_IN_COMBAT: g_ret = a && a->npc && a->enemigo && g_args[0] != 102; break;  // el 102 no pelea: sin punto rojo
         case N::GET_MOUNT: { float s = (GetTickCount() - g_t0) / 1000.f;  // el anfitrion va a caballo de 10 a 14 s
             if (g_args[0] == 1 && g_mundo == 1 && s > 10 && s < 14) { A& c = g_a[127]; c.vivo = c.npc = true; c.modelo = 930; memcpy(c.p, g_a[1].p, 12); c.r = g_a[1].r; g_ret = 127; }
+            else if (g_args[0] == 1 && g_mundo == 2 && s > 19 && s < 23) { if (!g_mio) for (int i = 2; i < NA; ++i) if (g_a[i].vivo && g_a[i].modelo == 932) g_mio = i; if (g_mio && g_a[g_mio].vivo) g_ret = g_mio, memcpy(g_a[g_mio].p, g_a[1].p, 12); }  // se sube al caballo del mundo
             else if (g_args[0] != 1 && a) g_ret = a->monta;
             break; }
-        case N::IS_ACTOR_HORSE: g_ret = a && a->modelo == 930; break;
-        case N::ACTOR_MOUNT_ACTOR: if (a && Ac(1) && Ac(1)->modelo == 930) a->monta = (int)g_args[1], ++g_montados; else ++g_puestaMal; break;
+        case N::IS_ACTOR_HORSE: g_ret = a && a->modelo >= 930 && a->modelo <= 932; break;
+        case N::GET_ACTORS_HORSE: case N::GET_MOST_RECENT_MOUNT: g_ret = g_args[0] == 1 && g_mundo == 1 && g_a[127].vivo ? 127 : 0; break;
+        case N::IS_ACTOR_HOGTIED: case N::IS_ACTOR_IN_HOGTIE: g_ret = a && g_atado[g_args[0]]; break;
+        case N::HOGTIE_ACTOR: if (a) g_atado[g_args[0]] = true, ++g_atados; else ++g_puestaMal; break;
+        case N::FREE_FROM_HOGTIE: if (a) { g_atado[g_args[0]] = false, ++g_sueltas; for (int& c : g_carga) if (c == (int)g_args[0]) c = 0; } else ++g_puestaMal; break;
+        case N::ATTACH_HOGTIE_ACTOR_TO_ACTOR: if (a && Ac(1) && g_atado[g_args[0]] && !g_carga[g_args[1]]) g_carga[g_args[1]] = (int)g_args[0], ++g_cargados; else ++g_puestaMal; break;
+        case N::GET_ATTACHED_HOGTIE_VICTIM: g_ret = a ? g_carga[g_args[0]] : 0; break;
+        case N::SET_ALLOW_RIDE_BY_PLAYER: if (a && a->modelo >= 930 && a->modelo <= 932) g_noMonta[g_args[0]] = !g_args[1], g_vetos += !g_args[1]; else ++g_puestaMal; break;
+        case N::IS_ACTOR_FLYING: g_ret = a && a->modelo == 960; break;
+        case N::IS_ACTOR_DRAFTED: g_ret = a && a->tira; break;
+        case N::IS_ACTOR_VEHICLE: g_ret = a && a->modelo == 1100; break;
+        case N::IS_OBJECT_VALID: { int o = (int)g_args[0]; g_ret = o == 1500 || o == 1501 ? Seg() < 9 : o == 1502 || o == 1503 ? 1 : o >= 1600 && o < 1700 ? g_obj16[o - 1600] : o >= 1000 && o < 1000 + NA ? g_cad[o - 1000] : a != nullptr; break; }
+        case N::GET_OBJECT_POSITION: { float o = (float)g_args[0]; Vuelta(1, o == 1501 ? 12.f : 0, 5, 10); g_ret = 1; break; }
+        case N::GET_ASSET_ID: { const char* n = (const char*)g_args[0]; if (g_args[1] != (strstr(n, "gringo") ? 1u : 0u)) ++g_puestaMal; g_ret = strstr(n, "caja") ? 0x1234 : 0x9234; break; }
+        case N::STREAMING_REQUEST_PROP: case N::STREAMING_REQUEST_GRINGO: g_pideObj = true; break;
+        case N::STREAMING_IS_PROP_LOADED: case N::STREAMING_IS_GRINGO_LOADED: g_ret = g_pideObj; break;
+        case N::CREATE_PROP_IN_LAYOUT_BY_ID: case N::CREATE_GRINGO_IN_LAYOUT_BY_ID: if (g_nObj < 100 && F(4) == 10 && g_args[2] == (g_hash == N::CREATE_PROP_IN_LAYOUT_BY_ID ? 0x1234u : 0x9234u)) { g_obj16[g_nObj] = true; g_ret = 1600 + g_nObj++; } else ++g_puestaMal; break;
+        case N::ACTOR_MOUNT_ACTOR: if (a && Ac(1) && Ac(1)->modelo >= 930 && Ac(1)->modelo <= 932) a->monta = (int)g_args[1], ++g_montados; else ++g_puestaMal; break;
         case N::ACTOR_DISMOUNT_NOW: if (a) a->monta = 0; break;
         case N::IS_ACTOR_RAGDOLL: { float s = (GetTickCount() - g_t0) / 1000.f; g_ret = g_args[0] == 1 && g_mundo == 2 && s > 9 && s < 10.5f; break; }  // el invitado se cae de 9 a 10,5 s
         case N::SWITCH_ACTOR_ENUM_VARIATION: if (!a || (int)g_args[1] < 0 || (int)g_args[1] >= 2) ++g_puestaMal; else ++g_vestidos; break;
@@ -312,14 +377,14 @@ X uint64_t* nativeCall() {
         case N::SET_FACTION_TO_FACTION_DAMAGE_SCALE_FACTOR: if (g_args[0] == g_args[1]) g_escala = F(2); break;
         case N::STREAMING_IS_ACTOR_LOADED: g_ret = g_args[0] != 700 && g_pedidos[(int)g_args[0]] && (int)GetTickCount() - g_pedidos[(int)g_args[0]] > 80; break;
         case N::CREATE_ACTOR_VARIATION_IN_LAYOUT: if ((int)g_args[3] < 0) ++g_puestaMal;
-            for (int i = 2; i < 100; ++i) if (!g_a[i].vivo) {
+            for (int i = 2; i < NA; i = i == 99 ? 200 : i + 1) if (!g_a[i].vivo && !g_cad[i]) {
                 g_a[i] = A{}; g_a[i].vivo = true; g_a[i].modelo = (int)g_args[2]; g_a[i].nom = (const char*)g_args[1]; memcpy(g_a[i].p, &g_args[4], 8); g_a[i].p[2] = F(5); g_a[i].enemigo = g_a[i].puede = true;
                 if (g_a[i].nom.rfind("coop_j", 0) == 0) g_mods += std::to_string(g_a[i].modelo) + ",";
-                g_ret = i; ++g_creados; break;
+                g_ret = i; ++g_creados; g_creaF += g_a[i].nom.rfind("coop_g", 0) == 0; break;
             }
             break;
-        case N::DESTROY_ACTOR: if (a) a->vivo = false, ++g_borrados; break;
-        case N::TELEPORT_ACTOR_WITH_HEADING: if (a) memcpy(a->p, &g_args[1], 8), a->p[2] = F(2), a->r = F(3), a->v = 0, ++g_reinicios; break;  // con o sin indicador, reinicia la animacion (0xCF01F0)
+        case N::DESTROY_ACTOR: case N::DESTROY_OBJECT: { int o = (int)g_args[0]; if (o >= 1600 && o < 1700) g_obj16[o - 1600] = false; else if (o >= 1000 && o < 1000 + NA) g_cad[o - 1000] = false; else if (a) a->vivo = false, ++g_borrados, g_borraF += a->nom.rfind("coop_g", 0) == 0; break; }
+        case N::TELEPORT_ACTOR_WITH_HEADING: if (a) memcpy(a->p, &g_args[1], 8), a->p[2] = F(2), a->r = F(3), a->v = 0, g_reinicios += a->modelo != 1100; break;  // con o sin indicador, reinicia la animacion (0xCF01F0)
         case N::TASK_OVERRIDE_SET_MOVESPEED_ABSOLUTE: if (a && a->v > 0) a->ve = F(1); break;
         case N::TASK_OVERRIDE_CLEAR_MOVETYPE: if (a) a->ve = 0; break;
         case N::SET_ACTOR_MAX_SPEED_ABSOLUTE: if ((int)g_args[0] == 112 || F(1) > 1) ++g_puestaMal; else ++g_quietos; break;
@@ -340,7 +405,7 @@ X uint64_t* nativeCall() {
         case N::MEMORY_CONSIDER_AS: if (a && g_args[1] == 1 && g_args[2] == 1) a->enemigo = false; break;
         case N::MEMORY_ALLOW_SHOOTING: if (a) a->puede = g_args[1] != 0; break;
         case N::IS_ACTOR_DRAFT_VEHICLE: g_ret = a && a->modelo == 1100; break;
-        case N::IS_ACTOR_ANIMAL: g_ret = a && (a->modelo == 900 || a->modelo == 1100); break;
+        case N::IS_ACTOR_ANIMAL: g_ret = a && (a->modelo >= 900 && a->modelo <= 1100); break;
         case N::GET_NUM_DRAFT_POSITIONS: g_ret = a && a->modelo == 1100 ? 2 : 0; break;
         case N::GET_NUM_DRAFTED_ACTORS: for (auto& q : g_a) g_ret += q.vivo && q.tira == (int)g_args[0]; break;
         case N::GET_DRAFT_ACTOR: if (!g_args[0]) for (int i = 1; i < NA; ++i) if (g_a[i].vivo && g_a[i].tira == (int)g_args[1]) g_ret = i; break;
@@ -360,7 +425,7 @@ X uint64_t* nativeCall() {
             else if (a && a->modelo == 401) ++g_marcados;
             for (int i = 1; i < 42; ++i) if (!g_blips[i]) { g_blips[i] = punto ? 1 : 2; g_ret = i; if (punto) ++g_marcas, g_maxMarcas = max(g_maxMarcas, g_marcas); break; }
             break; }
-        case N::SET_BLIP_POS: { float v[3]; memcpy(v, (void*)g_args[1], 12); Vuelta(1, v[0], v[1], v[2]); int b = (int)g_args[0]; if (b <= 0 || b >= 42 || !g_blips[b]) ++g_puestaMal; else if (g_blips[b] == 3) { ++g_movidos; if (fabsf(v[0]) > 35 || fabsf(v[2]) > 35) ++g_puestaMal; } else g_marcaX = v[0]; break; }
+        case N::SET_BLIP_POS: { float v[3]; memcpy(v, (void*)g_args[1], 12); Vuelta(1, v[0], v[1], v[2]); int b = (int)g_args[0]; if (b <= 0 || b >= 42 || !g_blips[b]) ++g_puestaMal; else if (g_blips[b] == 3) { ++g_movidos; if ((fabsf(v[0]) > 35 && fabsf(v[0] - 300) > 1) || fabsf(v[2]) > 35) ++g_puestaMal; } else g_marcaX = v[0]; break; }
         case N::SET_BLIP_VISIBLE: if (g_args[0] != 60) ++g_puestaMal; g_oculto = !g_args[1]; g_ocultado += g_oculto; break;
         case N::REMOVE_BLIP: { int b = (int)g_args[0]; if (b > 0 && b < 42) { if (g_blips[b] == 1) --g_marcas; if (g_blips[b] == 3) --g_puntos; g_blips[b] = 0; } break; }
         case N::GET_CAMERA_POSITION: { float c[3], d[3]; Cam(c, d); Vuelta(1, c[0], c[1], c[2]); break; }

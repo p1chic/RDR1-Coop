@@ -31,15 +31,21 @@ struct Estado {
     uint8_t asiento, variante;  // variante: el atuendo del modelo
     uint8_t gesto, paso, nodos;  // paso: 0 quieto, 1 andar, 2 trotar, 3 correr, 4 esprintar (el suyo o el de su caballo)
     uint32_t nodo[MAX_NODO];     // la animacion del gesto (ver gestos.h)
+    Vec3 cab;                    // su caballo (modelo en montura, -1 = no tiene), vaya montado o no
+    float cabRumbo;
+    uint8_t cabMuerto;
+    uint8_t atado;     // atado de pies y manos
+    uint8_t llevaEn;   // lleva a un personaje atado: 1 al hombro, 2 en el caballo
+    uint16_t lleva;    // a quien
 };
 #pragma pack(pop)
 
 // Nada de lo que llega de la red se usa sin pasar por aqui.
 inline bool EstadoValido(const Estado& e) {
-    const float v[] = {e.pos.x, e.pos.y, e.pos.z, e.rumbo, e.vida, e.mira.x, e.mira.y, e.mira.z};
+    const float v[] = {e.pos.x, e.pos.y, e.pos.z, e.rumbo, e.vida, e.mira.x, e.mira.y, e.mira.z, e.cab.x, e.cab.y, e.cab.z, e.cabRumbo};
     for (float f : v)
         if (!std::isfinite(f) || fabsf(f) > 1e5f) return false;
-    return e.modelo >= 0 && e.modelo < 2000 && e.montura >= -1 && e.montura < 2000 && e.arma >= -1 && e.arma < 200 && e.asiento < 8 && e.gesto < GE_NUM && e.paso < 8 && e.nodos <= MAX_NODO;
+    return e.modelo >= 0 && e.modelo < 2000 && e.montura >= -1 && e.montura < 2000 && e.arma >= -1 && e.arma < 200 && e.asiento < 8 && e.atado <= 1 && e.llevaEn <= 2 && e.gesto < GE_NUM && e.paso < 8 && e.nodos <= MAX_NODO;
 }
 
 inline float DifAngulo(float a, float b) {
@@ -59,7 +65,7 @@ inline bool EnLineaDeTiro(Vec3 boca, Vec3 dir, Vec3 quien) {
 
 struct Muestra {
     Estado e{};
-    Vec3 vel;
+    Vec3 vel, cabVel;
 };
 
 class Interpolador {
@@ -103,6 +109,7 @@ public:
                 m.vel = {};
             } else if (dt < 0) dt = 0;
             m.e.pos = a.pos + m.vel * (dt / 1000.f);
+            m.cabVel = {};
             return true;
         }
         const Estado& b = buf_[i + 1];
@@ -110,6 +117,15 @@ public:
         k = k < 0 ? 0 : k > 1 ? 1 : k;
         m.e = k < 0.5f ? a : b;
         m.vel = (b.pos - a.pos) * (1000.f / span);
+        m.cabVel = {};
+        if (a.montura >= 0 && a.montura == b.montura) {
+            Vec3 c = (b.cab - a.cab) * (1000.f / span);
+            if (Len(c) < 40) {
+                m.cabVel = c;
+                m.e.cab = a.cab + (b.cab - a.cab) * k;
+                m.e.cabRumbo = a.cabRumbo + DifAngulo(b.cabRumbo, a.cabRumbo) * k;
+            }
+        }
         if (Len(m.vel) > 40) {  // teletransporte: no se interpola
             m.vel = {};
             return true;
@@ -137,12 +153,14 @@ inline int Marcha(float v, bool montado) {
 inline int MarchaDePaso(int paso) { return paso == 1 ? 1 : paso == 2 ? 2 : paso == 3 ? 4 : paso == 4 ? 3 : 0; }
 
 // ---- Personajes del mundo compartido ----
-constexpr int MAX_GENTE = 42;  // cabe en un solo paquete de menos de 1200 bytes
-enum : uint8_t { G_DISPARA = 1, G_MUERTO = 2, G_HOSTIL = 4, G_MARCA = 8, G_CARRO = 16, G_COMBATE = 32, G_ZOMBI = 64 };
+constexpr int MAX_GENTE = 42;    // los que caben en un paquete de menos de 1200 bytes
+constexpr int MAX_SERES = 126;   // los que se comparten: los 42 primeros en cada envio y el resto por turnos
+constexpr int A_CABALLO = 7;     // en 'asiento': no va en un carro, va montado en el personaje 'vehiculo'
+enum : uint8_t { G_DISPARA = 1, G_MUERTO = 2, G_HOSTIL = 4, G_MARCA = 8, G_CARRO = 16, G_COMBATE = 32, G_ZOMBI = 64, G_FUERA = 128 };  // G_FUERA: ya no esta (se fue, o es el caballo de un jugador)
 #pragma pack(push, 1)
 struct GenteItem {
     uint16_t id;
-    int16_t modelo, montura, arma;  // en un carro: caballo de tiro y cuantos lleva
+    int16_t modelo, montura, arma;  // montura y arma en un carro: caballo de tiro y cuantos lleva
     uint8_t bando, flags, blanco, rumbo;  // en un carro, blanco afina el rumbo
     uint16_t vehiculo;  // con G_ZOMBI, con que se convirtio (un zombi no va sentado)
     uint8_t asiento;    // 3 bits de asiento y 5 de variante (atuendo)
@@ -152,6 +170,36 @@ struct Gente {
     uint32_t ms;
     uint8_t n;
     GenteItem g[MAX_GENTE];
+};
+constexpr int16_t ARMA_ATADO = -2;  // en GenteItem::arma: esta atado (y sin arma)
+struct Ata {  // un jugador ha atado, soltado o enlazado aqui a alguien que lleva otro
+    uint8_t de;      // jugador, o DEL_MUNDO y entonces vale id
+    uint8_t estado;  // 0 suelto, 1 atado, 2 sujeto con el lazo
+    uint16_t id;
+    Vec3 pos;
+};
+inline bool AtaValida(const Ata& a) {
+    const float v[] = {a.pos.x, a.pos.y, a.pos.z};
+    for (float f : v) if (!std::isfinite(f) || fabsf(f) > 1e5f) return false;
+    return a.estado <= 2;
+}
+struct Toma {  // alguien se ha subido a un caballo que lleva otro: desde ahora es suyo
+    uint8_t de;   // jugador que lo tenia, o DEL_MUNDO
+    uint16_t id;  // si era del mundo, su numero
+};
+constexpr uint8_t DEL_MUNDO = 255;
+enum : uint8_t { O_PROP, O_USO, O_CONJUNTO, O_NUM };
+struct ObjetoItem {  // algo que ha puesto un guion del anfitrion (ver objetos.h)
+    uint16_t id;
+    uint8_t clase, choca;
+    uint32_t recurso;  // 0 = se conoce por el nombre
+    char nombre[40];
+    Vec3 pos, ori;
+};
+constexpr int OBJ_PAQUETE = 15, MAX_OBJETOS = 90;
+struct Objetos {
+    uint8_t n;
+    ObjetoItem o[OBJ_PAQUETE];
 };
 struct Golpe {  // un invitado hiere a un personaje del anfitrion
     uint16_t id;
@@ -185,17 +233,39 @@ inline bool MarcasValidas(const Marcas& m) {
     }
     return true;
 }
+inline bool ObjetoValido(const ObjetoItem& o) {
+    float v[] = {o.pos.x, o.pos.y, o.pos.z, o.ori.x, o.ori.y, o.ori.z};
+    for (float f : v) if (!std::isfinite(f) || fabsf(f) > 1e5f) return false;
+    int n = 0;
+    while (n < (int)sizeof o.nombre && o.nombre[n]) ++n;
+    if (n == (int)sizeof o.nombre || o.clase >= O_NUM || (!n && !o.recurso)) return false;
+    for (int i = 0; i < n; ++i) {
+        char c = o.nombre[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) return false;
+    }
+    return o.id != 0;
+}
+inline bool ObjetosValidos(const Objetos& l, int bytes) {
+    if (bytes < 1 || l.n > OBJ_PAQUETE || bytes != 1 + l.n * (int)sizeof(ObjetoItem)) return false;
+    for (int i = 0; i < l.n; ++i) if (!ObjetoValido(l.o[i])) return false;
+    return true;
+}
 constexpr int CAB_GENTE = 5;
 inline uint8_t RumboA8(float r) { return (uint8_t)(int)floorf(fmodf(fmodf(r, 360.f) + 360.f, 360.f) / 360.f * 256.f); }
-inline bool GenteValida(const Gente& g, int bytes) {
+inline bool ItemValido(const GenteItem& x) {
+    float v[] = {x.pos.x, x.pos.y, x.pos.z};
+    for (float f : v)
+        if (!std::isfinite(f) || fabsf(f) > 1e5f) return false;
+    return !(!x.id || x.modelo < 0 || x.modelo >= 2000 || x.montura < -1 || x.montura >= 2000 || x.arma < ARMA_ATADO || x.arma >= 200 || ((x.flags & G_ZOMBI) && x.vehiculo >= 2000) || (x.blanco > 3 && !(x.flags & G_CARRO)));
+}
+// Un personaje con un dato raro se quita de la lista; antes se tiraba la lista entera y el invitado se quedaba sin nadie.
+inline bool GenteValida(Gente& g, int bytes, int* malos = nullptr) {
     if (bytes < CAB_GENTE || g.n > MAX_GENTE || bytes != CAB_GENTE + g.n * (int)sizeof(GenteItem)) return false;
-    for (int i = 0; i < g.n; ++i) {
-        const GenteItem& x = g.g[i];
-        float v[] = {x.pos.x, x.pos.y, x.pos.z};
-        for (float f : v)
-            if (!std::isfinite(f) || fabsf(f) > 1e5f) return false;
-        if (!x.id || x.modelo < 0 || x.modelo >= 2000 || x.montura < -1 || x.montura >= 2000 || x.arma < -1 || x.arma >= 200 || ((x.flags & G_ZOMBI) && x.vehiculo >= 2000) || (x.blanco > 3 && !(x.flags & G_CARRO))) return false;
-    }
+    int n = 0;
+    for (int i = 0; i < g.n; ++i)
+        if (ItemValido(g.g[i])) g.g[n++] = g.g[i];
+    if (malos) *malos += g.n - n;
+    g.n = (uint8_t)n;
     return true;
 }
 inline bool GolpeValido(const Golpe& g) { return std::isfinite(g.dano) && g.dano >= 0 && g.dano <= 5000; }
@@ -209,10 +279,11 @@ inline Estado DeGente(const GenteItem& x, uint32_t ms, Vec3 blanco, bool undead)
     e.variante = x.asiento >> 3;
     e.modelo = x.modelo;
     e.montura = x.montura;
-    e.arma = x.arma;
+    e.arma = x.arma < 0 ? (int16_t)-1 : x.arma;
+    e.atado = x.arma == ARMA_ATADO;
     Vec3 d = blanco - x.pos;
     float l = Len(d);
     if (l > 0.5f) e.mira = d * (1 / l);
-    e.flags = (uint8_t)((x.flags & G_DISPARA ? F_DISPARA : 0) | (x.flags & G_MUERTO ? F_MUERTO : 0) | (x.montura >= 0 && !(x.flags & G_CARRO) ? F_MONTADO : 0) | (undead ? F_UNDEAD : 0));
+    e.flags = (uint8_t)((x.flags & G_DISPARA ? F_DISPARA : 0) | (x.flags & G_MUERTO ? F_MUERTO : 0) | (x.vehiculo && (x.asiento & 7) == A_CABALLO && !(x.flags & (G_CARRO | G_ZOMBI)) ? F_MONTADO : 0) | (undead ? F_UNDEAD : 0));
     return e;
 }

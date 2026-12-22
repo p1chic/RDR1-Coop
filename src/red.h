@@ -13,9 +13,9 @@
 
 constexpr int MAX_JUGADORES = 4;  // 0 = anfitrion
 constexpr uint32_t MAGIA = 0x31434452;  // "RDC1"
-constexpr uint8_t PROTOCOLO = 7;
+constexpr uint8_t PROTOCOLO = 8;
 
-enum Tipo : uint8_t { T_HOLA = 1, T_BIENVENIDA, T_LLENO, T_ESTADO, T_MUNDO, T_ADIOS, T_LISTA, T_CLAVE_MAL, T_EXPULSADO, T_GENTE, T_GOLPE, T_HERIDO, T_LEVANTA, T_MISION, T_MARCAS, T_BALA, T_ABRE };
+enum Tipo : uint8_t { T_HOLA = 1, T_BIENVENIDA, T_LLENO, T_ESTADO, T_MUNDO, T_ADIOS, T_LISTA, T_CLAVE_MAL, T_EXPULSADO, T_GENTE, T_GOLPE, T_HERIDO, T_LEVANTA, T_MISION, T_MARCAS, T_BALA, T_ABRE, T_TOMA, T_OBJETOS, T_ATA };
 
 #pragma pack(push, 1)
 struct Cabecera {
@@ -51,6 +51,9 @@ struct Paquete {
         char nombre[NOMBRE];
         Gente gente;
         Golpe golpe;
+        Toma toma;
+        Ata ata;
+        Objetos objetos;
         Mision mision;
         Marcas marcas;
         Bala bala;
@@ -93,6 +96,9 @@ public:
         virtual void AlLevantar() = 0;
         virtual void AlMision(const Mision&) = 0;
         virtual void AlMarcas(const Marcas&) = 0;
+        virtual void AlObjetos(const Objetos&) = 0;
+        virtual void AlAta(int jugador, const Ata&) = 0;
+        virtual void AlToma(int jugador, const Toma&) = 0;
     };
 
     // miembro: solo se escucha a quien esta en la sala. sinClave: invitados directos del anfitrion.
@@ -138,6 +144,8 @@ public:
     bool Abierta() const { return steam_ || s_ != INVALID_SOCKET; }
     bool Conectado() const { return Abierta() && yo_ >= 0; }
     int Yo() const { return yo_; }
+    unsigned genteLlega = 0, genteRota = 0;  // listas de personajes recibidas e ilegibles
+    int genteMala = 0;                       // personajes sueltos descartados
     bool Activo(int j) const { return j == yo_ || activo_[j]; }
     bool Anfitrion() const { return anfitrion_; }
 
@@ -208,9 +216,18 @@ public:
     void EnviarMundo(const Mundo& m) { Difundir(T_MUNDO, yo_, &m, sizeof m, -1); }
     // Mundo compartido
     void EnviarGente(const Gente& g) { Difundir(T_GENTE, 0, &g, CAB_GENTE + g.n * (int)sizeof(GenteItem), -1); }
+    void EnviarObjetos(const Objetos& l) { Difundir(T_OBJETOS, 0, &l, 1 + l.n * (int)sizeof(ObjetoItem), -1); }
     void EnviarMision(const Mision& m) { Difundir(T_MISION, 0, &m, sizeof m, -1); }
     void EnviarMarcas(const Marcas& m) { Difundir(T_MARCAS, 0, &m, sizeof m, -1); }
     void EnviarGolpe(const Golpe& g) { if (!anfitrion_) Difundir(T_GOLPE, yo_, &g, sizeof g, -1); }
+    void EnviarAta(const Ata& t) {
+        if (!anfitrion_) Difundir(T_ATA, yo_, &t, sizeof t, -1);
+        else if (t.de > 0 && t.de < MAX_JUGADORES && pares_[t.de].activo) Enviar(pares_[t.de], T_ATA, 0, &t, sizeof t);
+    }
+    void EnviarToma(const Toma& t) {  // al anfitrion; el se lo pasa a su dueno
+        if (!anfitrion_) Difundir(T_TOMA, yo_, &t, sizeof t, -1);
+        else if (t.de > 0 && t.de < MAX_JUGADORES && pares_[t.de].activo) Enviar(pares_[t.de], T_TOMA, 0, &t, sizeof t);
+    }
     void EnviarHerido(int j, float d, bool deJugador) {
         Herido h{d, deJugador};
         if (anfitrion_ && pares_[j].activo) Enviar(pares_[j], T_HERIDO, 0, &h, sizeof h);
@@ -362,7 +379,7 @@ private:
         Difundir(T_ADIOS, i, nullptr, 0, i);
         EnviarLista();
     }
-    void Recibir(const Paquete& p, int n, const Dir& de, uint32_t ahora, Eventos& ev) {
+    void Recibir(Paquete& p, int n, const Dir& de, uint32_t ahora, Eventos& ev) {
         int par = -1;
         for (int i = 0; i < MAX_JUGADORES; ++i)
             if (pares_[i].activo && pares_[i].dir == de) par = i;
@@ -413,13 +430,28 @@ private:
                 if (!anfitrion_ && quien == 0 && n == sizeof(Mundo)) ev.AlMundo(p.mundo);
                 break;
             case T_GENTE:
-                if (anfitrion_ || quien != 0 || !GenteValida(p.gente, n)) return;
+                if (anfitrion_ || quien != 0) return;
+                ++genteLlega;
+                if (!GenteValida(p.gente, n, &genteMala)) return void(++genteRota);
                 if (seqGente_ && (int32_t)(p.c.seq - seqGente_) <= 0) return;
                 seqGente_ = p.c.seq;
                 ev.AlGente(p.gente);
                 break;
             case T_GOLPE:
                 if (anfitrion_ && n == sizeof(Golpe) && GolpeValido(p.golpe)) ev.AlGolpe(quien, p.golpe);
+                break;
+            case T_OBJETOS:
+                if (!anfitrion_ && quien == 0 && ObjetosValidos(p.objetos, n)) ev.AlObjetos(p.objetos);
+                break;
+            case T_ATA:
+                if (n != sizeof(Ata) || !AtaValida(p.ata) || p.ata.de == quien) return;
+                if (anfitrion_ && p.ata.de > 0 && p.ata.de < MAX_JUGADORES) EnviarAta(p.ata);
+                else if (p.ata.de == yo_ || (anfitrion_ && p.ata.de == DEL_MUNDO)) ev.AlAta(quien, p.ata);
+                break;
+            case T_TOMA:
+                if (n != sizeof(Toma) || p.toma.de == quien) return;
+                if (anfitrion_ && p.toma.de > 0 && p.toma.de < MAX_JUGADORES) EnviarToma(p.toma);
+                else if (p.toma.de == yo_ || (anfitrion_ && p.toma.de == DEL_MUNDO)) ev.AlToma(quien, p.toma);
                 break;
             case T_HERIDO:
                 if (!anfitrion_ && quien == 0 && n == sizeof(Herido) && std::isfinite(p.herido.dano) && p.herido.dano > 0) ev.AlHerido(p.herido.dano, p.herido.deJugador != 0);

@@ -6,7 +6,9 @@ struct Personaje {
     bool undead;  // solo existe en Undead Nightmare
 };
 inline constexpr int MODELO_SEGURO = 547;
+inline constexpr int MARSTON = 0;  // el de la partida, con su ropa. El 1281 es otro John que solo trae Undead Nightmare
 inline constexpr Personaje PERSONAJES[] = {
+    {MARSTON, "John Marston", false},
     {547, "Marshal Johnson", false},     {551, "Bonnie MacFarlane", false},  {608, "Drew MacFarlane", false},
     {550, "Amos, el capataz", false},    {558, "Landon Ricketts", false},    {546, "Nigel West Dickens", false},
     {545, "Seth", false},                {548, "Irish", false},              {586, "Welsh", false},
@@ -17,7 +19,7 @@ inline constexpr Personaje PERSONAJES[] = {
     {561, "Harold MacDougal", false},    {562, "Nastas", false},             {646, "Uncle", false},
     {698, "Abigail Marston", false},     {613, "Madre superiora", false},    {356, "Viejo pistolero", false},
     {452, "Marshal de EE. UU.", false},  {375, "Soldado de EE. UU.", false}, {379, "Soldado mexicano", false},
-    {1281, "John Marston", true},        {1283, "Herbert Moon", true},       {1254, "Zombi", true},
+    {1283, "Herbert Moon", true},       {1254, "Zombi", true},
     {1214, "Zombi grande", true},        {1228, "Uncle zombi", true},        {1263, "Sasquatch", true},
 };
 inline const char* NombrePersonaje(int m) {
