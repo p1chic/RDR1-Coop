@@ -2,6 +2,7 @@
 // SET_DEADEYE_TIMESCALE (RDR.exe+0xAD9070) escribe dos float en [jugador+3D4h]; aqui ademas se guarda lo que habia.
 #pragma once
 #include <windows.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include "log.h"
@@ -10,7 +11,20 @@ class DeadEye {
     static constexpr float CASI_NORMAL = 0.98f;  // 1 exacto podria acabar en una division por cero
     float antes_[2]{};
     bool puesto_ = false, dicho_ = false;
-    uint32_t mira_ = 0;
+    bool usando_ = false;
+    uint32_t desde_ = 0;
+    float ritmo_ = 1;
+    void Medir(uint32_t ahora) {  // para el registro: a que velocidad va de verdad el juego mientras se usa
+        auto* b = (uint8_t*)GetModuleHandleW(L"RDR.exe");
+        auto* d = *(uint8_t**)(*(uint8_t**)(b + 0x22DAF30) + 0x410);
+        if (!d) return;
+        int modo = *(int*)(d + 0x1C);
+        bool usa = (modo == 1 || modo == 2) && *(int*)(d + 0x20);
+        if (usa && !usando_) desde_ = ahora, ritmo_ = 9;
+        if (usa) ritmo_ = (std::min)(ritmo_, *(float*)(b + 0x2314D84));
+        if (!usa && usando_) Log("dead eye: usado %.1f s, ritmo minimo del juego %.2f", (ahora - desde_) / 1000.f, ritmo_);
+        usando_ = usa;
+    }
 
     static float* Campo() {  // nullptr si no es esta version del juego o aun no hay jugador
         static const uint8_t es[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x41, 0x10};
@@ -46,10 +60,11 @@ public:
         }
     }
     void Tick(bool sinLenta, uint32_t ahora) {
-        if ((!sinLenta && !puesto_) || (sinLenta == puesto_ && ahora - mira_ < 250)) return;
-        mira_ = ahora;
-        __try {
-            Poner(sinLenta, Campo());
+        if (!sinLenta && !puesto_) return;
+        __try {  // en cada fotograma: el juego repone sus valores al reiniciar al jugador, y si coincide con usarlo ya va lento
+            float* f = Campo();
+            Poner(sinLenta, f);
+            if (f) Medir(ahora);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
     }

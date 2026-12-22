@@ -16,7 +16,7 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.10.1"
+#define COOP_VERSION "0.10.2"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
@@ -155,7 +155,7 @@ public:
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (!juego::Valido(yo)) return;
         Inmovil(yo);
-        deadeye_.Tick(g_cfg.deadeye && enRed_ && Jugadores() > 1, ahora);
+        deadeye_.Tick(g_cfg.deadeye && enRed_, ahora);  // en toda la partida, aunque alguien deje de responder un rato
         Vigilar();
         if (ahora - envio_ >= 33) {
             envio_ = ahora;
