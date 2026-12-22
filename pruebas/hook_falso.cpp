@@ -20,6 +20,7 @@ static A g_a[512];
 static int g_mundo, g_heridas, g_hechas, g_matados, g_objetivos, g_ambiente = 1, g_puestaMal; static bool g_script; static std::string g_obj; static float g_minVida = 100;
 #define NA 512
 // Cadaveres (1000 + quien era), objetos puestos (1600 en adelante) y contadores de la sincronizacion de todo lo que hay
+static int g_lazo, g_plantado;
 static bool g_atado[NA]; static int g_carga[NA], g_atados, g_sueltas, g_cargados, g_yoAtado, g_atadoMax;
 static bool g_noMonta[NA]; static int g_robos, g_vetos;
 static bool g_cad[NA], g_obj16[100], g_pideObj; static std::string g_cadNom[NA]; static int g_nObj, g_objMax, g_dobles, g_cadaveres, g_creaF, g_borraF, g_creaMax, g_borraMax, g_gente, g_genteMax, g_sueltoN, g_jinete, g_pajaro, g_propio = -1, g_mio, g_sinCab;
@@ -37,6 +38,7 @@ static void Recuento(float s) {
             g_dobles = max(g_dobles, n);
             if (a.mu && GetTickCount() - a.mu > 2000) g_cad[i] = true, g_cadNom[i] = a.nom, a.vivo = false, ++g_cadaveres;  // como el juego: otro objeto
         }
+        if (g_mundo == 2 && s > 20.8f && s < 22.3f && a.nom == "coop_j0") ++g_lazo, g_plantado += a.v <= 0;
         if (a.nom.rfind("coop_c", 0) == 0 && a.modelo == 930 && s > 15) suelto = true;
         if (a.nom.rfind("coop_g", 0) == 0) { ++gente; jin += a.modelo == 402 && a.monta && g_a[a.monta].modelo == 931; pajaro |= a.modelo == 960; }
         if (a.npc && a.modelo == 403) propio = true;
@@ -245,7 +247,7 @@ static void Vida(float s) {
     }
 }
 extern "C" X bool FakeRegistered() { return g_main != nullptr; }
-extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d montados=%d vestidos=%d zombis=%d melee=%d gestos=%d/%d mal=%d recargas=%d guarda=%d saca=%d sonido=%d/%d | dobles=%d cadaveres=%d gente=%d/%d crea=%d borra=%d suelto=%d jinete=%d pajaro=%d propio=%d objetos=%d/%d caballo_anf=%d robos=%d vetos=%d ata=%d/%d desata=%d carga=%d yoatado=%d | modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, g_montados, g_vestidos, g_zombis, g_melee, g_nodosPuestos, g_nodosDistintos, g_nodoMal, g_recargas, g_guarda, g_saca, g_sonido, g_sonidoPuesto, g_dobles, g_cadaveres, g_gente, g_genteMax, g_creaMax, g_borraMax, g_sueltoN, g_jinete, g_pajaro, g_propio, [] { int n = 0; for (bool b : g_obj16) n += b; return n; }(), g_nObj, (int)g_a[113].vivo, g_robos, g_vetos, g_atados, g_atadoMax, g_sueltas, g_cargados, g_yoAtado, Modelos().c_str()); }
+extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d montados=%d vestidos=%d zombis=%d melee=%d gestos=%d/%d mal=%d recargas=%d guarda=%d saca=%d sonido=%d/%d | dobles=%d cadaveres=%d gente=%d/%d crea=%d borra=%d suelto=%d jinete=%d pajaro=%d propio=%d objetos=%d/%d caballo_anf=%d robos=%d vetos=%d ata=%d/%d desata=%d carga=%d yoatado=%d plantado=%d/%d | modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, g_montados, g_vestidos, g_zombis, g_melee, g_nodosPuestos, g_nodosDistintos, g_nodoMal, g_recargas, g_guarda, g_saca, g_sonido, g_sonidoPuesto, g_dobles, g_cadaveres, g_gente, g_genteMax, g_creaMax, g_borraMax, g_sueltoN, g_jinete, g_pajaro, g_propio, [] { int n = 0; for (bool b : g_obj16) n += b; return n; }(), g_nObj, (int)g_a[113].vivo, g_robos, g_vetos, g_atados, g_atadoMax, g_sueltas, g_cargados, g_yoAtado, g_plantado, g_lazo, Modelos().c_str()); }
 X void scriptRegister(HMODULE, Main m) { g_main = m; }
 X void scriptWait(DWORD) {
     Sleep(8);
@@ -360,7 +362,8 @@ X uint64_t* nativeCall() {
         case N::SWITCH_PLAYER_TO_ENUM: if (g_bloqueo || (int)g_args[1] < 0) ++g_puestaMal; g_a[1].modelo = (int)g_args[0]; g_a[1].max = 40; g_a[1].vida = 40; if (FILE* f = fopen("modelos.txt", "a")) { fprintf(f, "%d:%d ", (int)g_args[0], (int)g_args[1]); fclose(f); } break;
         case N::ACTOR_GET_WEAPON_AMMO: Ret(g_mun); break;
         case N::GET_ACTOR_ENUM: g_ret = a ? a->modelo : -1; break;
-        case N::GET_WEAPON_IN_HAND: g_ret = g_args[0] == 1 && Seg() > 18 && Seg() < 19 ? -1 : 5; break;
+        case N::GET_WEAPON_IN_HAND: g_ret = g_args[0] == 1 && Seg() > 18 && Seg() < 19 ? -1 : g_args[0] == 1 && g_mundo == 1 && Seg() > 20 && Seg() < 23 ? 21 : 5; break;
+        case N::IS_ACTOR_THROWING: case N::IS_PLAYER_WEAPON_ZOOMED: g_ret = g_args[0] <= 1 && g_mundo == 1 && Seg() > 20 && Seg() < 23; break;  // gira el lazo andando
         case N::AUDIO_SET_CURRENT_AREA_IS_UNDER_ZOMBIE_ATTACK: g_sonido = (g_sonido & 2) | (g_args[0] != 0); ++g_sonidoPuesto; break;
         case N::AUDIO_SHUT_OFF_WALLA: g_sonido &= 1; ++g_sonidoPuesto; break;
         case N::AUDIO_TURN_ON_WALLA: g_sonido |= 2; ++g_sonidoPuesto; break;

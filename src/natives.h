@@ -142,6 +142,7 @@ constexpr uint64_t CREATE_GRINGO_IN_LAYOUT_BY_ID = 0x66A8AF91;  // (Any p0, Any 
 constexpr uint64_t CREATE_PROP_IN_LAYOUT_BY_ID = 0xD92BA5B6;  // (Any p0, Any p1, Any p2, Any p3, Any p4, Any p5, Any p6, Any p7, Any p8, Any p9) int
 constexpr uint64_t CREATE_PROPSET_IN_LAYOUT = 0x779267C3;  // (Layout layout, Any p1, Any p2, Any p3, Any p4, Any p5, Any p6, Any p7, Any p8) int
 constexpr uint64_t SET_ALLOW_RIDE_BY_PLAYER = 0xCF1A1BC5;  // (Actor actor, BOOL allowed) void
+constexpr uint64_t GET_WEAPON_INTERNAL_NAME = 0x87C5471F;  // (int weaponEnum) const char*
 constexpr uint64_t IS_ACTOR_IN_HOGTIE = 0xB24ADC7C;  // (Actor actor) BOOL
 constexpr uint64_t HOGTIE_ACTOR = 0x4440BCA5;  // (Any p0) void
 constexpr uint64_t FREE_FROM_HOGTIE = 0x31AD57FE;  // (Any p0) void

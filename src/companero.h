@@ -647,12 +647,13 @@ private:
     }
 
     // Repite el gesto de su jugador. Devuelve true si el cuerpo esta ocupado con el y no hay que mandarle nada mas.
-    bool Gesto(const Estado& e, float giro, float plano) {
+    // El lazo cuenta como lanzar todo el rato que se le da vueltas: si va andando, que ande.
+    bool Gesto(const Estado& e, float giro, float plano, bool andando) {
         bool recarga = e.gesto == GE_RECARGA;
         if (recarga && !recarga_) gestos::Recargar(actor_);
         recarga_ = recarga;
         // desde la cobertura se apunta y se dispara: eso ya lo hacen las ordenes de siempre
-        bool toca = e.gesto >= GE_SALTO && e.nodos && !(e.gesto == GE_COBERTURA && (e.flags & (F_DISPARA | F_APUNTA)));
+        bool toca = e.gesto >= GE_SALTO && e.nodos && !(e.gesto == GE_LANZA && andando) && !(e.gesto == GE_COBERTURA && (e.flags & (F_DISPARA | F_APUNTA)));
         if (!toca) {
             if (gesto_) gesto_ = 0, nodo_ = orden_ = 0, quieto_ = false;
             return false;
@@ -702,11 +703,11 @@ private:
             if (agachado_) Nat(N::TASK_OVERRIDE_SET_POSTURE, actor_, 1);
             else Nat(N::TASK_OVERRIDE_CLEAR_POSTURE, actor_);
         }
-        if (!npc_ && !montado && Gesto(m.e, giro, plano)) return;
+        if (!npc_ && !montado && Gesto(m.e, giro, plano, v > 0.4f || plano > 0.8f)) return;
         float l = Len(m.e.mira);
         Vec3 mira = l < 0.5f ? Vec3{} : m.e.mira * (1 / l), blanco = m.e.pos + mira * 40.f;
         Vec3 dir = blanco - p;  // la bala sale de donde esta el actor, no de donde deberia estar
-        if ((m.e.flags & F_DISPARA) && l >= 0.5f && (npc_ || !EnLineaDeTiro(p, dir * (1 / (Len(dir) + 0.001f)), miPos))) {
+        if ((m.e.flags & F_DISPARA) && !juego::EsLazo(m.e.arma) && l >= 0.5f && (npc_ || !EnLineaDeTiro(p, dir * (1 / (Len(dir) + 0.001f)), miPos))) {
             if ((int32_t)(ahora - disparo_) < 300) return;
             disparo_ = ahora;
             PermitirTiro(true);
@@ -723,7 +724,7 @@ private:
             orden_ = 0;
             return;
         }
-        if ((m.e.flags & F_APUNTA) && m.e.gesto != GE_RECARGA && l >= 0.5f && v < 1.2f) {
+        if ((m.e.flags & F_APUNTA) && m.e.gesto != GE_RECARGA && l >= 0.5f && v < (juego::EsLazo(m.e.arma) ? 0.4f : 1.2f) && plano < 0.8f) {
             if ((int32_t)(ahora - apunta_) < 400) return;
             apunta_ = ahora;
             juego::ApuntarA(actor_, blanco + Vec3{0, 1.5f, 0}, 0.8f);

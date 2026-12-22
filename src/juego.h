@@ -155,6 +155,23 @@ inline Actor MiCaballo(Actor yo, Actor montado) {
         if (cerca(a, 200)) return g_caballo = a;
     return g_caballo = 0;
 }
+inline bool NombreDeLazo(const char* n) {
+    __try {
+        return n && (strstr(n, "asso") || strstr(n, "ASSO"));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+inline bool EsLazo(int arma) {  // por su nombre; el 21 es el que salia en el registro al usarlo
+    static int8_t sabe[200]{};
+    if (arma < 0 || arma >= 200) return false;
+    if (!sabe[arma]) {
+        auto* n = (const char*)Nat<uint64_t>(N::GET_WEAPON_INTERNAL_NAME, arma);
+        sabe[arma] = NombreDeLazo(n) || (!n && arma == 21) ? 1 : -1;
+        if (sabe[arma] > 0) Log("el lazo es el arma %d", arma);
+    }
+    return sabe[arma] > 0;
+}
 inline int Variante(Actor a) { return std::clamp((int)Nat(N::GET_CURRENT_ACTOR_ENUM_VARIATION, a), 0, 255); }
 inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     e = {};
