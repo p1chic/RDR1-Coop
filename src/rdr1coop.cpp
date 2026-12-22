@@ -16,7 +16,7 @@
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.10.0"
+#define COOP_VERSION "0.10.1"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
@@ -150,10 +150,11 @@ public:
         if (enRed_) red_.Tick(ahora, *this);
         sonda::g_callar = enRed_ && red_.Conectado() && !red_.Anfitrion() && misionAnf_.activa && MismoModo();
         pausa_.Tick(g_cfg.sinpausa && enRed_ && Jugadores() > 1, ahora);
-        Bloquear(menu_.Abierto() || caido_ || pausa_.Menu());
+        Bloquear(menu_.Abierto());  // ni en el menu de pausa ni caido: sin el control, el juego no deja abrir sus menus
         if (salaRed_ && !red_.Abierta()) FinRed();
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (!juego::Valido(yo)) return;
+        Inmovil(yo);
         deadeye_.Tick(g_cfg.deadeye && enRed_ && Jugadores() > 1, ahora);
         Vigilar();
         if (ahora - envio_ >= 33) {

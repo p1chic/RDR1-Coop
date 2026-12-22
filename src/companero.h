@@ -13,6 +13,7 @@ class Companero {
     int id_ = 0, modelo_ = -1, montura_ = -1, arma_ = -1;
     uint32_t ajuste_ = 0, apunta_ = 0;
     bool agachado_ = false;
+    int porque_ = -1;
     Vec3 rumboOrden_{};
     uint32_t orden_ = 0, disparo_ = 0, espera_ = 0, tp_ = 0, amigo_ = 0;
     bool quieto_ = false, tira_ = false, caido_ = false;
@@ -132,6 +133,11 @@ public:
         bool lejos = Len(m.e.pos - miPos) > (actor_ ? 170.f : 140.f);
         bool otroModo = !!(m.e.flags & F_UNDEAD) != undead;
         if (npc_ && (ult_.flags & F_MUERTO) && actor_ && juego::Valido(actor_)) return Morir(ahora);
+        if (!npc_) {  // para saber por el registro por que no se le ve
+            int r = !Ultimo(ahora) ? 1 : otroModo ? 2 : m.e.flags & F_MUERTO ? 3 : lejos ? 4 : 0;
+            static const char* const POR[] = {"a la vista", "sin noticias suyas", "en otro modo de juego", "muerto", "lejos"};
+            if (r != porque_) Log("companero %d: %s, a %.0f m", id_, POR[porque_ = r], Len(m.e.pos - miPos));
+        }
         if (!Ultimo(ahora) || lejos || otroModo || (m.e.flags & F_MUERTO)) {
             if (actor_) Borrar();
             return;

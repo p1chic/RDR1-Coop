@@ -555,6 +555,13 @@
         caidoDesde_ = GetTickCount();
         Log("caido");
     }
+    juego::Actor inmovil_ = 0;
+    void Inmovil(juego::Actor yo) {  // caido no andas, pero conservas el control para poder abrir los menus
+        juego::Actor m = caido_ && Nat(N::IS_ACTOR_MOUNTED, yo) ? Nat(N::GET_MOUNT, yo) : 0, q = !caido_ ? 0 : juego::Valido(m) ? m : yo;
+        if (q == inmovil_) return;
+        if (juego::Valido(inmovil_)) Nat(N::CLEAR_ACTOR_MAX_SPEED, inmovil_);
+        if ((inmovil_ = q)) Nat(N::SET_ACTOR_MAX_SPEED_ABSOLUTE, q, 0.01f);
+    }
     void AlLevantar() override { Levantar(0.5f); }
     void Levantar(float vida) {
         if (!caido_) return;

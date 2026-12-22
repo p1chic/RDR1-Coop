@@ -15,7 +15,7 @@ static Main g_main;
 static A g_a[128];
 static int g_mundo, g_heridas, g_hechas, g_matados, g_objetivos, g_ambiente = 1, g_puestaMal; static bool g_script; static std::string g_obj; static float g_minVida = 100;
 #define NA 128
-static int g_blips[64], g_marcas, g_maxMarcas, g_marcados, g_sentados, g_tiros; static int g_reinicios, g_posturas; static int g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado; static bool g_oculto; static float g_px[64]; static float g_marcaX, g_peorCarro; static bool g_marcaAnf;
+static int g_blips[64], g_marcas, g_maxMarcas, g_marcados, g_sentados, g_tiros; static int g_quietos, g_sueltos, g_reinicios, g_posturas; static int g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado; static bool g_oculto; static float g_px[64]; static float g_marcaX, g_peorCarro; static bool g_marcaAnf;
 extern "C" X WORD FakeMando = 0;  // lo lee el xinput1_4 falso
 static void Cam(float* c, float* d);
 static std::string g_mods; static std::string Modelos() { return g_mods; }
@@ -191,7 +191,7 @@ static void Vida(float s) {
     }
 }
 extern "C" X bool FakeRegistered() { return g_main != nullptr; }
-extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, Modelos().c_str()); }
+extern "C" X void FakeInfo(char* o, int n) { snprintf(o, n, "creados=%d borrados=%d disparos=%d balazos=%d ilegales=%d hostil_ms=%d congela=%d bloqueo=%d hora=%d clima=%d | hostiles=%d muertos=%d vecinos=%d vida=%.0f minvida=%.0f hechas=%d ambiente=%d objetivos=%d obj=%s mal=%d | marcas=%d max=%d x=%.0f marcados=%d sentados=%d tiros=%d salto=%.2f | escala=%.0f tiros2=%d puntos=%d/%d movidos=%d historia=%d oculto=%d/%d reinicios=%d posturas=%d quietos=%d/%d modelos=%s", g_creados, g_borrados, g_disparos, g_balazos, g_ilegales, g_hostil_ms, g_congela, g_bloqueo, (g_hora >> 15) & 31, g_clima, Cuenta(0), Cuenta(1), Cuenta(2), g_a[1].vida, g_minVida, g_hechas, g_ambiente, g_objetivos, g_obj.c_str(), g_puestaMal, g_marcas, g_maxMarcas, g_marcaX, g_marcados, g_sentados, g_tiros, g_peorCarro, g_escala, g_tiros2, g_puntos, g_maxPuntos, g_movidos, g_historia, g_ocultado > 0, g_oculto, g_reinicios, g_posturas, g_quietos, g_sueltos, Modelos().c_str()); }
 X void scriptRegister(HMODULE, Main m) { g_main = m; }
 X void scriptWait(DWORD) {
     Sleep(8);
@@ -279,6 +279,8 @@ X uint64_t* nativeCall() {
         case N::TELEPORT_ACTOR_WITH_HEADING: if (a) memcpy(a->p, &g_args[1], 8), a->p[2] = F(2), a->r = F(3), a->v = g_args[4] ? 0 : a->v, g_reinicios += (int)g_args[4]; break;
         case N::TASK_OVERRIDE_SET_MOVESPEED_ABSOLUTE: if (a && a->v > 0) a->ve = F(1); break;
         case N::TASK_OVERRIDE_CLEAR_MOVETYPE: if (a) a->ve = 0; break;
+        case N::SET_ACTOR_MAX_SPEED_ABSOLUTE: if ((int)g_args[0] == 112 || F(1) > 1) ++g_puestaMal; else ++g_quietos; break;
+        case N::CLEAR_ACTOR_MAX_SPEED: ++g_sueltos; break;
         case N::TASK_OVERRIDE_SET_POSTURE: ++g_posturas; break;
         case N::SET_ACTOR_HEADING: if (a) a->r = F(1); break;
         case N::TASK_GO_TO_COORD: if (a) memcpy(a->dest, (void*)g_args[1], 12), a->v = marcha[(int)g_args[2]], Vuelta(1, a->dest[0], a->dest[1], a->dest[2]); break;
