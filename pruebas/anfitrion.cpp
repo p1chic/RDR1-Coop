@@ -27,11 +27,11 @@ static DWORD WINAPI DiscordFalso(LPVOID) {
     return 0;
 }
 // Ventana oculta con el titulo del juego: recibe el raton de mentira y cuenta lo que le llegaria al juego.
-static int g_alJuego;
-static LRESULT CALLBACK VProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_LBUTTONDOWN) ++g_alJuego; return DefWindowProcW(h, m, w, l); }
+static int g_alJuego, g_curMin = 99, g_curFin;
+static LRESULT CALLBACK VProc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_LBUTTONDOWN) ++g_alJuego; if (m == WM_TIMER) ShowCursor(TRUE), g_curFin = ShowCursor(FALSE), g_curMin = min(g_curMin, g_curFin); return DefWindowProcW(h, m, w, l); }
 static DWORD WINAPI Ventana(LPVOID) {
     WNDCLASSW c{}; c.lpfnWndProc = VProc; c.lpszClassName = L"falso"; c.hInstance = GetModuleHandleW(nullptr); RegisterClassW(&c);
-    CreateWindowExW(0, L"falso", L"Red Dead Redemption", WS_POPUP, 0, 0, 1280, 720, nullptr, nullptr, c.hInstance, nullptr);
+    SetTimer(CreateWindowExW(0, L"falso", L"Red Dead Redemption", WS_POPUP, 0, 0, 1280, 720, nullptr, nullptr, c.hInstance, nullptr), 1, 50, nullptr);
     MSG m; while (GetMessageW(&m, nullptr, 0, 0)) DispatchMessageW(&m);
     return 0;
 }
@@ -61,6 +61,6 @@ int main(int, char** v) {
     Sleep(atoi(v[1]) * 1000);
     char b[900];
     ((void (*)(char*, int))GetProcAddress(h, "FakeInfo"))(b, sizeof b);
-    if (FILE* f = fopen("fin.txt", "w")) { fputs(b, f); fprintf(f, " clics_al_juego=%d", g_alJuego); fclose(f); }
+    if (FILE* f = fopen("fin.txt", "w")) { fputs(b, f); fprintf(f, " clics_al_juego=%d cursor=%d/%d", g_alJuego, g_curMin, g_curFin); fclose(f); }
     ExitProcess(0);
 }

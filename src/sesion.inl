@@ -110,8 +110,13 @@
     static Menu::Fila Boton(std::string t, std::function<void()> f, bool activa = true, std::string der = "") { return {t, der, f, nullptr, activa}; }
     static Menu::Fila Dato(std::string t, std::string der = "") { return {t, der, nullptr, nullptr, false}; }
 
+    void PonerPropio(int si) {
+        g_cfg.propio = si;
+        WritePrivateProfileStringA("coop", "cambiar_modelo", si ? "1" : "0", g_cfg.ruta);
+    }
     void PonerModelo(int m) {
         g_cfg.modelo = m;
+        if (g_cfg.propio < 0) PonerPropio(1);
         WritePrivateProfileStringA("coop", "modelo", std::to_string(m).c_str(), g_cfg.ruta);
         Log("personaje: %d (%s)", m, NombrePersonaje(m));
     }
@@ -126,13 +131,15 @@
     }
     void PPersonaje(Menu& m) {
         m.titulo = T("Tu personaje");
+        auto cambia = [this](int) { PonerPropio(g_cfg.propio != 1); };
+        m.filas.push_back({T("Verme así en mi pantalla"), g_cfg.propio == 1 ? T("Sí") : T("No"), [cambia] { cambia(1); }, cambia, true});
         for (auto& p : PERSONAJES) {
             int casilla = menu_.fotos.Hay() ? (int)(&p - PERSONAJES) : -1;
             if ((p.undead && !undead_) || !Nat(N::IS_ACTORENUM_INSTALLED, p.modelo)) continue;
             m.filas.push_back(Boton(T(p.nombre), [this, q = p.modelo] { PonerModelo(q); }, true, p.modelo == g_cfg.modelo ? T("elegido") : ""));
             m.filas.back().foto = casilla;
         }
-        m.nota = m.filas.empty() ? T("Este juego no tiene ninguno de la lista.") : T("Así te ven los demás. En tu pantalla sigues igual.");
+        m.nota = m.filas.size() < 2 ? T("Este juego no tiene ninguno de la lista.") : g_cfg.propio == 1 ? T("El cambio se hace al cerrar el menú, a pie y fuera de escenas.") : T("Así te ven los demás. En tu pantalla sigues igual.");
     }
     void Principal(Menu& m) {
         if (sala_.fase == Sala::DENTRO) return PSala(m);

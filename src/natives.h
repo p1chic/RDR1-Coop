@@ -89,4 +89,7 @@ constexpr uint64_t GET_DRAFT_ACTOR = 0x48D5121D;  // (int harnessId, Actor actor
 constexpr uint64_t ATTACH_DRAFT_TO_VEHICLE = 0xB0A81226;  // (Actor actor, Vehicle vehicle, int harnessId, BOOL p3) void
 constexpr uint64_t STREAMING_EVICT_ACTOR = 0x6661CF89;  // (int actorEnum, int p1) void
 constexpr uint64_t ACTOR_GET_WEAPON_AMMO = 0x43DEDFAE;  // (Actor actor, int weaponEnum) float
+constexpr uint64_t SWITCH_PLAYER_TO_ENUM = 0x95FBA0B0;  // (Actor actor, float value) void
+constexpr uint64_t GET_ACTOR_ENUM_VARIATION_COUNT = 0xB50E95D7;  // (int actorEnum) int
+constexpr uint64_t GET_CURRENT_ACTOR_ENUM_VARIATION = 0xB54567B9;  // (Actor actor) int
 }

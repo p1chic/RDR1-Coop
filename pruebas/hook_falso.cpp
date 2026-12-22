@@ -250,6 +250,9 @@ X uint64_t* nativeCall() {
         case N::GET_ACTOR_HEALTH: Ret(a ? a->vida : 0); break;
         case N::GET_POSITION: Vuelta(1, a ? a->p[0] : 0, a ? a->p[1] : 0, a ? a->p[2] : 0); break;
         case N::GET_HEADING: Ret(a ? a->r : 0); break;
+        case N::GET_ACTOR_ENUM_VARIATION_COUNT: g_ret = g_args[0] == 551 ? 0 : 2; break;
+        case N::GET_CURRENT_ACTOR_ENUM_VARIATION: g_ret = 1; break;
+        case N::SWITCH_PLAYER_TO_ENUM: if (g_bloqueo || (int)g_args[1] < 0) ++g_puestaMal; g_a[1].modelo = (int)g_args[0]; g_a[1].max = 40; g_a[1].vida = 40; if (FILE* f = fopen("modelos.txt", "a")) { fprintf(f, "%d:%d ", (int)g_args[0], (int)g_args[1]); fclose(f); } break;
         case N::ACTOR_GET_WEAPON_AMMO: Ret(g_mun); break;
         case N::GET_ACTOR_ENUM: g_ret = a ? a->modelo : -1; break;
         case N::GET_WEAPON_IN_HAND: g_ret = 5; break;

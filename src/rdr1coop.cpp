@@ -9,15 +9,16 @@
 #include "deadeye.h"
 #include "actualizar.h"
 #include "punteria.h"
+#include "disfraz.h"
 #include <cwchar>
 #include <map>
 #include <memory>
 
-#define COOP_VERSION "0.7.0"
+#define COOP_VERSION "0.8.0"
 
 struct Config {
     char modo[16], ip[64], clave[64], nombre[33], discord[32];
-    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton;
+    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton, propio;
     char idioma[8], repo[128];
     char ruta[MAX_PATH];
 } g_cfg;
@@ -51,6 +52,7 @@ static void LeerConfig(HMODULE self) {
     t("idioma", "auto", g_cfg.idioma, sizeof g_cfg.idioma);
     t("repositorio", "", g_cfg.repo, sizeof g_cfg.repo);
     g_cfg.raton = i("raton", 1, 0, 1);
+    g_cfg.propio = i("cambiar_modelo", -1, -1, 1);
     g_idioma = BuscarIdioma(g_cfg.idioma);
     g_cfg.nombres = i("nombres", 1, 0, 1);
     g_cfg.carros = i("carros", 1, 0, 1);
@@ -82,6 +84,7 @@ class Coop : Red::Eventos {
     Discord discord_;
     DeadEye deadeye_;
     Actualizar actualizar_;
+    Disfraz disfraz_;
     Punteria punteria_;  // desde que se abrio el juego
     bool avisoVersion_ = false;
     bool hayMenu_ = false, salaRed_ = false, bloqueado_ = false, avisoModo_ = false;
@@ -113,6 +116,12 @@ public:
         menu_.raton = g_cfg.raton;
         menu_.fotos.Iniciar(GetModuleHandleW(L"ScriptHookRDR.dll"));
         if (hayMenu_) actualizar_.Iniciar(g_cfg.repo, COOP_VERSION);
+        if (GetPrivateProfileIntA("coop", "cambio_en_curso", 0, g_cfg.ruta)) {
+            Log("disfraz: el juego se cerro justo despues de cambiar de modelo; se apaga");
+            WritePrivateProfileStringA("coop", "cambio_en_curso", nullptr, g_cfg.ruta);
+            PonerPropio(0);
+            menu_.Aviso(T("El juego se cerró al cambiarte el modelo: lo he desactivado"));
+        }
         if (hayMenu_ && g_cfg.mando) g_pantalla.IniciarMando();
         if (hayMenu_) discord_.Iniciar(g_cfg.discord, [this](uint64_t s) { sala_.Pedir(s, "Discord"); });
     }
@@ -125,6 +134,7 @@ public:
             reinicio_ = false;
             Limpiar();
             punteria_.Olvidar();
+            disfraz_.Olvidar();
             menu_.fotos.Olvidar();
         }
         if (hayMenu_) Sesion();
@@ -148,6 +158,12 @@ public:
                 if (enRed_) red_.EnviarEstado(e);
                 if (fantasma_) fan_.e[fan_.w++ % Fantasmas::N] = e;
             }
+        }
+        if (hayMenu_) {
+            bool vale = g_cfg.propio == 1 && !(SoloUndead(g_cfg.modelo) && !undead_);
+            bool puede = control_ == 1 && cine_ != 1 && !bloqueado_ && !caido_ && Nat(N::IS_ACTOR_ALIVE, yo) && !Nat(N::IS_ACTOR_MOUNTED, yo) && !Nat(N::IS_ACTOR_INSIDE_VEHICLE, yo);
+            if (disfraz_.Tick(ahora, yo, vale ? g_cfg.modelo : -1, puede, g_cfg.ruta)) menu_.Aviso(T("Ese personaje no se puede llevar en tu pantalla"));
+            disfraz_.Mantener();
         }
         punteria_.Tick(ahora, yo, [this](int a) {  // antes que el mundo, que repone la vida de las copias
             for (auto& c : comp_) if (c.Es(a)) return true;

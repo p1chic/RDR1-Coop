@@ -17,6 +17,28 @@ class Raton {
     static inline bool movido_ = false;
     static inline DWORD crudo_ = 0;  // ultima vez que hubo WM_INPUT con movimiento
 
+    // Cursor de Windows: su contador es de cada hilo, asi que se baja y se devuelve desde el hilo de la ventana.
+    static constexpr UINT AVISO = WM_APP + 0x3C7;
+    static inline bool oculto_ = false;
+    static inline int cuenta_ = 0;  // como lo tenia el juego
+    static int Cuenta() {
+        ShowCursor(TRUE);
+        return ShowCursor(FALSE);
+    }
+    static void Cursor(bool esconder) {
+        int c = Cuenta();
+        if (esconder) {
+            cuenta_ = oculto_ ? cuenta_ + c + 1 : c;  // si el juego lo ha tocado entretanto, se respeta al devolverlo
+            for (int i = 0; c >= 0 && i < 64; ++i) c = ShowCursor(FALSE);
+            for (int i = 0; c < -1 && i < 64; ++i) c = ShowCursor(TRUE);
+            SetCursor(nullptr);
+        } else if (oculto_) {
+            int meta = cuenta_ + c + 1;
+            for (int i = 0; c < meta && i < 64; ++i) c = ShowCursor(TRUE);
+            for (int i = 0; c > meta && i < 64; ++i) c = ShowCursor(FALSE);
+        }
+        oculto_ = esconder;
+    }
     static void Mover(float x, float y) {
         x_ = x < 0 ? 0 : x > 1 ? 1 : x;
         y_ = y < 0 ? 0 : y > 1 ? 1 : y;
@@ -78,6 +100,9 @@ class Raton {
         if (b & RI_MOUSE_WHEEL) rueda_ += (SHORT)i.data.mouse.usButtonData > 0 ? 1 : -1;
     }
     static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+        if (m == AVISO) return Cursor(abierto_), 0;
+        if (abierto_ && m == WM_SETCURSOR) return SetCursor(nullptr), TRUE;
+        if (abierto_ && m == WM_MOUSEMOVE) SetCursor(nullptr);
         if (abierto_ && (m == WM_INPUT || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST))) {
             if (m == WM_INPUT && SinLegado()) BotonesCrudos(l);
             if (Usar(m, w, l)) return DefWindowProcW(h, m, w, l);
@@ -103,7 +128,18 @@ public:
                 if (!SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)Proc)) v_ = nullptr;
             }
         }
-        abierto_ = abierto;
+        static uint32_t dicho = 0, desde = 0;
+        static bool visto = false;
+        uint32_t ahora = GetTickCount();
+        if (v_ && (abierto != abierto_ || (abierto && ahora - dicho > 100))) {
+            if (abierto && !abierto_) desde = ahora;
+            abierto_ = abierto;
+            dicho = ahora;
+            PostMessageW(v_, AVISO, 0, 0);
+        }
+        CURSORINFO c{sizeof c};
+        if (v_ && abierto && !visto && ahora - desde > 1000 && GetForegroundWindow() == v_ && GetCursorInfo(&c))
+            visto = true, Log("raton: cursor de Windows %s", c.flags & CURSOR_SHOWING ? "AUN VISIBLE" : "escondido");
     }
     static Suceso Leer() {
         std::lock_guard<std::mutex> g(m_);
