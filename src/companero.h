@@ -19,7 +19,8 @@ class Companero {
     int variante_ = -1;     // atuendo puesto a la copia
     uint32_t vestido_ = 0, suelo_ = 0, lejos_ = 0, encara_ = 0, sube_ = 0;
     float vidaReal_ = 100, golpeT_ = 0;
-    int golpes_ = 0;
+    int golpes_ = 0, zombi_ = -1;
+    uint32_t ataque_ = 0;
     uint32_t golpeEn_ = 0;
     uint32_t orden_ = 0, disparo_ = 0, espera_ = 0, tp_ = 0, amigo_ = 0;
     bool quieto_ = false, tira_ = false, caido_ = false;
@@ -39,6 +40,9 @@ public:
     static constexpr float VIDA = 5000;  // de sobra: solo sirve para medir los golpes
     int id = 0, bando = 0;               // personaje del anfitrion (0 = hueco libre)
     bool hostil = false, marcado = false, carro = false;
+    bool combate = false;                // peleando ahora mismo
+    int zombi = -1;                      // con que lo ha convertido el juego en zombi
+    juego::Actor victima = 0;            // a quien ataca, en este juego
     int tiro = 0;                        // carro: cuantos caballos lleva
 
     void Id(int i) { id_ = i; }
@@ -50,8 +54,17 @@ public:
     void Soltar() {
         Olvidar();
         id = 0;
-        hostil = marcado = carro = false;
+        hostil = marcado = carro = combate = false;
+        zombi = -1;
+        victima = 0;
         tiro = 0;
+    }
+    // El cuerpo de un personaje ya muerto, para que se quede en el suelo aunque el anfitrion deje de hablar de el
+    juego::Actor DejarCuerpo() {
+        if (!npc_ || carro || sentado_ || !juego::Valido(actor_) || Nat(N::IS_ACTOR_ALIVE, actor_)) return 0;
+        juego::Actor a = actor_;
+        actor_ = 0;
+        return a;
     }
     int Vehiculo() const { return ult_.vehiculo; }
     int Asiento() const { return ult_.asiento; }
@@ -142,7 +155,7 @@ public:
         arma_ = montura_ = -1;
         muerto_ = tumbado_ = false;
         letal_ = suelo_ = lejos_ = 0;
-        variante_ = -1;
+        variante_ = zombi_ = -1;
         agachado_ = false;
         ajuste_ = apunta_ = orden_ = 0;
     }
@@ -151,6 +164,7 @@ public:
     void Tick(uint32_t ahora, juego::Actor yo, Vec3 miPos, bool undead, bool puedeCrear, juego::Actor enCarro = 0) {
         Muestra m;
         if (!buf_.Leer(ahora, m)) return;
+        if (npc_ && !Ultimo(ahora)) return;  // lo recoge quien lo lleva (y si esta muerto, deja el cuerpo)
         bool lejos = Len(m.e.pos - miPos) > (actor_ ? 170.f : 140.f);
         bool otroModo = !!(m.e.flags & F_UNDEAD) != undead;
         if (npc_ && (ult_.flags & F_MUERTO) && actor_ && juego::Valido(actor_)) return Morir(ahora);
@@ -173,6 +187,7 @@ public:
         juego::Usar(modelo_);
         if (montura_ >= 0) juego::Usar(montura_);
         if (carro) return Rodar(m, ahora);
+        if (zombi >= 0 && zombi != zombi_ && juego::Cargado(zombi)) Convertir();
         if (sentado_ && (enCarro != sentado_ || m.e.asiento != asiento_ || !juego::Valido(sentado_))) return Borrar();  // se baja: vuelve a crearse de pie
         if (suelo) return Tumbar();
         Vestir(m.e, ahora);
@@ -214,12 +229,12 @@ private:
         Nat(N::KILL_ACTOR, actor_);
         Log("companero %d: al suelo", id_);
     }
-    // El mismo atuendo que lleva su jugador; sin decirselo, el juego elige uno y a John le faltaban partes.
+    // Su jugador se ha cambiado de atuendo
     void Vestir(const Estado& e, uint32_t ahora) {
         if (npc_ || variante_ == e.variante) return;
-        int n = Nat(N::GET_ACTOR_ENUM_VARIATION_COUNT, actor_ ? modelo_ : 0), traia = Nat(N::GET_CURRENT_ACTOR_ENUM_VARIATION, actor_);
+        int n = Nat(N::GET_ACTOR_ENUM_VARIATION_COUNT, modelo_);
         variante_ = e.variante;
-        Log("companero %d: atuendo %d de %d (traia %d, accesorios %d)", id_, variante_, n, traia, (int)Nat(N::GET_NUM_ACCESSORIES_IN_INVENTORY, actor_));
+        Log("companero %d: se cambia al atuendo %d de %d", id_, variante_, n);
         if (variante_ >= n) return;
         Nat(N::SWITCH_ACTOR_ENUM_VARIATION, actor_, variante_);
         vestido_ = ahora;
@@ -255,13 +270,15 @@ private:
         cargando_ = 0;
         snprintf(nombre_, sizeof nombre_, npc_ ? "coop_g%d" : "coop_j%d", id_);
         if (!npc_) Log("companero %d: creando modelo %d en (%.1f, %.1f, %.1f)", id_, e.modelo, e.pos.x, e.pos.y, e.pos.z);
-        actor_ = juego::Crear(e.modelo, nombre_, e.pos, e.rumbo);
+        actor_ = juego::Crear(e.modelo, nombre_, e.pos, e.rumbo, e.variante);
         if (!actor_) {
             espera_ = ahora + 5000;
             Log("companero %d: el juego no creo el modelo %d", id_, e.modelo);
             return false;
         }
         modelo_ = e.modelo;
+        variante_ = e.variante;
+        if (!npc_) Log("companero %d: atuendo %d de %d (tiene el %d, accesorios %d)", id_, variante_, (int)Nat(N::GET_ACTOR_ENUM_VARIATION_COUNT, modelo_), juego::Variante(actor_), (int)Nat(N::GET_NUM_ACCESSORIES_IN_INVENTORY, actor_));
         quieto_ = caido_ = false;
         if (!carro) Nat(N::AI_SET_NAV_PATHFINDING_ENABLED, actor_, 0);  // la ruta ya la ha elegido su jugador: siempre en linea recta
         if (npc_) return CrearPersonaje();
@@ -291,7 +308,7 @@ private:
         Nat(N::SET_ACTOR_HEALTH, actor_, VIDA);
     }
     void Senyalar() {  // punto en el mapa: rojo enemigo, dorado si lo marca la mision
-        int q = muerto_ ? 0 : hostil ? 1 : marcado ? 2 : 0;
+        int q = muerto_ ? 0 : combate ? 1 : marcado ? 2 : 0;
         if (q == marca_) return;
         if (blip_ > 0 && Nat(N::IS_BLIP_VALID, blip_)) Nat(N::REMOVE_BLIP, blip_);
         marca_ = q;
@@ -318,6 +335,12 @@ private:
         error = Len(m.e.pos - juego::Pos(actor_));
         if (error > 0.05f || fabsf(DifAngulo(m.e.rumbo, Nat<float>(N::GET_HEADING, actor_))) > 0.5f) error > 8 ? juego::Teleportar(actor_, m.e.pos, m.e.rumbo) : juego::Recolocar(actor_, m.e.pos, m.e.rumbo);
         orden_ = ahora;
+    }
+    void Convertir() {  // el juego hace los zombis asi: un vecino normal y encima, esto
+        zombi_ = zombi;
+        Nat(N::TURN_ACTOR_INTO_ZOMBIE, actor_, zombi_);
+        arma_ = -1;
+        CrearPersonaje();  // convertirlo le cambia el bando, la vida y la conducta
     }
     bool CrearPersonaje() {
         if (carro) {
@@ -414,6 +437,14 @@ private:
             return;
         }
         if (ahora - disparo_ < 450) return;  // que termine el gesto
+        if (npc_ && combate && m.e.arma < 0 && v < 1.5f && victima > 0 && juego::Valido(victima) && Len(juego::Pos(victima) - p) < 2.5f) {
+            if (ahora - ataque_ < 2500) return;  // zombi (o quien pelee sin arma) junto a su victima: que se le vea atacar
+            ataque_ = ahora;
+            Nat(N::TASK_MELEE_ATTACK, actor_, victima, 2.f);
+            quieto_ = false;
+            orden_ = 0;
+            return;
+        }
         if ((m.e.flags & F_APUNTA) && l >= 0.5f && v < 1.2f) {
             if (ahora - apunta_ < 400) return;
             apunta_ = ahora;

@@ -205,7 +205,7 @@ public:
             int g = 0;
             for (auto& c : gente_) g += c.Vivo();
             if (punteria_.disparos || punteria_.bajas) Log("  punteria: disparos=%d aciertos=%d bajas=%d", punteria_.disparos, punteria_.aciertos, punteria_.bajas);
-            if (enRed_) Log("  mundo: propios=%d refuerzos=%u bajas_ajenas=%u copias=%d quitados=%u", (int)seres_.size(), refuerzos_, bajas_, g, quitados_);
+            if (enRed_) Log("  mundo: propios=%d refuerzos=%u bajas_ajenas=%u copias=%d quitados=%u zombis=%u azuzados=%u cadaveres=%d", (int)seres_.size(), refuerzos_, bajas_, g, quitados_, sonda::g_nZombis, azuzados_, (int)cadaveres_.size());
             for (int i = 0; i < MAX_JUGADORES; ++i)
                 if (comp_[i].Vivo()) {
                     Log("  companero %d: error=%.2f max=%.2f saltos=%u", i, comp_[i].error, comp_[i].errorMax, comp_[i].saltos);
@@ -224,6 +224,7 @@ private:
         ocultos_.clear();
         for (int& b : punto_) b = 0;
         puestas_ = {};
+        cadaveres_.clear();
         seres_.clear();  // el juego ya se los ha llevado con la recarga
         conMundo_ = caido_ = false;
         for (auto& r : fan_.r) r = fan_.w;
@@ -346,6 +347,7 @@ extern "C" __declspec(dllexport) void PruebaSonda(int que, const char* t, uint64
     if (GetModuleHandleW(L"RDR.exe")) return;
     uint64_t a[8] = {(uint64_t)t, 0x40A00000, 0, 1, 0, 0, 0, 0};
     if (que == 8) a[0] = 42, a[1] = (uint64_t)t;
+    if (que == 9) a[0] = 103, a[1] = 1241;
     CtxNativa c{r, 8, a};
     sonda::g_puntos[que].original = [](CtxNativa* x) { *x->ret = 42; };
     sonda::Entra(que, &c);

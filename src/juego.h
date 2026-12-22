@@ -134,14 +134,16 @@ inline void SoltarModelos() {  // lo pedido y sin usar en 3 minutos se devuelve
             it = g_pedidos.erase(it);
         } else ++it;
 }
-inline Actor Crear(int modelo, const char* nombre, Vec3 p, float rumbo) {
+// variante: el atuendo. CREATE_ACTOR_IN_LAYOUT pone siempre el 0 (RDR.exe 0x22116E): todos iguales, y no como su original.
+inline Actor Crear(int modelo, const char* nombre, Vec3 p, float rumbo, int variante = 0) {
     int capa = Nat(N::FIND_NAMED_LAYOUT, "rdr1coop");
     if (!capa || !Nat(N::IS_LAYOUTREF_VALID, capa)) capa = Nat(N::CREATE_LAYOUT, "rdr1coop");
     if (!capa) return 0;
-    Actor a = Nat(N::CREATE_ACTOR_IN_LAYOUT, capa, nombre, modelo, XY{p.x, p.y}, p.z, XY{0, rumbo}, 0.f);
+    Actor a = Nat(N::CREATE_ACTOR_VARIATION_IN_LAYOUT, capa, nombre, modelo, variante, XY{p.x, p.y}, p.z, XY{0, rumbo}, 0.f);
     return Valido(a) ? a : 0;
 }
 
+inline int Variante(Actor a) { return std::clamp((int)Nat(N::GET_CURRENT_ACTOR_ENUM_VARIATION, a), 0, 255); }
 inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
     e = {};
     e.ms = ahora;
@@ -154,7 +156,7 @@ inline bool LeerLocal(Actor yo, int modelo, uint32_t ahora, Estado& e) {
         e.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
         e.flags |= F_MONTADO;
     }
-    if (Nat(N::GET_ACTOR_ENUM, yo) == modelo) e.variante = (uint8_t)std::clamp((int)Nat(N::GET_CURRENT_ACTOR_ENUM_VARIATION, yo), 0, 255);
+    if (Nat(N::GET_ACTOR_ENUM, yo) == modelo) e.variante = (uint8_t)Variante(yo);
     if (Tirado(yo, ahora)) e.flags |= F_TIRADO;
     int arma = Nat(N::GET_WEAPON_IN_HAND, yo);
     e.arma = (int16_t)(arma >= 0 && arma < 200 ? arma : -1);

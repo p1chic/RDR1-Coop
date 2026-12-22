@@ -6,7 +6,7 @@
         bool hostil = false, avisado = false, clon = false, muerto = false, visto = false, carro = false;
         float vida = 0;
         int modelo = 0, copias = 0;
-        uint32_t desde = 0, revisado = 0, tarea = 0, fin = 0;
+        uint32_t desde = 0, revisado = 0, tarea = 0, fin = 0, combate = 0;
     };
     std::vector<Ser> seres_;
     std::vector<juego::Actor> todos_;
@@ -80,6 +80,8 @@
                 bool h = Nat(N::AI_IS_HOSTILE_OR_ENEMY, s.a, yo) != 0;
                 if (h && !s.hostil) s.desde = ahora;
                 s.hostil = h;
+                if (h && Nat(N::IS_AI_ACTOR_IN_COMBAT, s.a)) s.combate = ahora | 1;
+                Azuzar(s, cerca[i], d, ahora);
             }
             if (!s.muerto && !s.carro) {
                 float v = Nat<float>(N::GET_ACTOR_HEALTH, s.a);
@@ -90,6 +92,7 @@
                 distintos += s.hostil && !s.clon;
                 clones += s.clon;
             }
+            if (s.muerto && ahora - s.fin > 3000) continue;  // cada uno se queda con su cadaver: que no ocupe sitio en el paquete
             if (d < 150) orden.push_back({d + (s.hostil ? 0.f : 60.f), i});
         }
         std::sort(orden.begin(), orden.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
@@ -133,11 +136,25 @@
             x.arma = (int16_t)(arma >= 0 && arma < 200 ? arma : -1);
             if (s.muerto) x.flags |= G_MUERTO;
             if (s.hostil) x.flags |= G_HOSTIL;
+            if (s.hostil && s.combate && ahora - s.combate < 4000) x.flags |= G_COMBATE;
+            x.asiento |= (uint8_t)((std::min)(juego::Variante(s.a), 31) << 3);
+            int z = sonda::TipoZombi(s.a);
+            if (z >= 0 && z < 2000) x.flags |= G_ZOMBI, x.vehiculo = (uint16_t)z;
             if (Nat(N::IS_ACTOR_SHOOTING, s.a)) x.flags |= G_DISPARA;
             if (juego::Actor m = s.muerto ? 0 : juego::Montura(s.a)) x.montura = (int16_t)Nat(N::GET_ACTOR_ENUM, m);
         }
         red_.EnviarGente(g);
         Multiplicar(ahora, yo, miPos, pos, distintos, hostiles, clones);
+    }
+    // En Undead Nightmare los zombis solo iban a por el anfitrion y dejaban en paz a los demas
+    unsigned azuzados_ = 0;
+    void Azuzar(Ser& s, int quien, float d, uint32_t ahora) {
+        if (!undead_ || !s.hostil || s.clon || quien <= 0 || d > 25 || cine_ == 1 || ahora - s.tarea < 5000) return;
+        if (!comp_[quien].Vivo() || (sonda::TipoZombi(s.a) < 0 && !SoloUndead(s.modelo)) || (s.combate && ahora - s.combate < 1000)) return;
+        s.tarea = ahora;
+        ++azuzados_;
+        Nat(N::MEMORY_CONSIDER_AS, s.a, comp_[quien].Cuerpo(), 4);
+        Nat(N::TASK_KILL_CHAR, s.a, comp_[quien].Cuerpo());
     }
     bool EsCompanero(juego::Actor a) const {
         for (auto& c : comp_) if (c.Es(a)) return true;
@@ -194,15 +211,16 @@
                 for (int j = 1; j < MAX_JUGADORES; ++j) if (comp_[j].Vivo()) Nat(N::MEMORY_CONSIDER_AS, s.a, comp_[j].Cuerpo(), 4);
             }
             if (s.copias >= extra || distintos < 2 || clones >= 24 || hostiles >= 40 || control_ != 1 || cine_ == 1) continue;
-            if (ahora - s.desde < 1000 || ahora - s.desde > 30000 || d < 12 || d > 120 || Nat(N::IS_ACTOR_HOGTIED, s.a)) continue;
+            if (ahora - s.desde < 1000 || ahora - s.desde > 30000 || d < 20 || d > 120 || Nat(N::IS_ACTOR_HOGTIED, s.a)) continue;
             static char nombres[64][16];
             static int k = 0;
             char* nombre = nombres[k++ % 64];
             snprintf(nombre, 16, "coop_x%d", k);
             float ang = (float)s.copias * 2.1f + (float)s.id;
-            juego::Actor c = juego::Crear(s.modelo, nombre, pos[i] + Vec3{2.5f * cosf(ang), 0.2f, 2.5f * sinf(ang)}, Nat<float>(N::GET_HEADING, s.a));
+            juego::Actor c = juego::Crear(s.modelo, nombre, pos[i] + Vec3{2.5f * cosf(ang), 0.2f, 2.5f * sinf(ang)}, Nat<float>(N::GET_HEADING, s.a), juego::Variante(s.a));
             ++seres_[i].copias;
             if (!c) continue;
+            if (int z = sonda::TipoZombi(s.a); z >= 0) Nat(N::TURN_ACTOR_INTO_ZOMBIE, c, z);
             Nat(N::SET_ACTOR_FACTION, c, Nat(N::GET_ACTOR_FACTION, s.a));
             int arma = Nat(N::GET_WEAPON_IN_HAND, s.a);
             if (arma >= 0 && arma < 200) Nat(N::GIVE_WEAPON_TO_ACTOR, c, arma, 200.f, 1, 1);
@@ -447,6 +465,9 @@
             c->hostil = x.flags & G_HOSTIL;
             c->marcado = x.flags & G_MARCA;
             c->carro = x.flags & G_CARRO;
+            c->combate = x.flags & G_COMBATE;
+            c->zombi = x.flags & G_ZOMBI ? x.vehiculo : -1;
+            c->victima = x.blanco > 3 ? 0 : x.blanco == red_.Yo() ? yo : comp_[x.blanco].Cuerpo();
             if (c->carro && !c->Vivo()) c->tiro = x.arma > 0 ? x.arma : 0;
             c->Recibir(DeGente(x, g.ms, b, undead_), ahora);
         }
@@ -472,6 +493,7 @@
         };
         Log("censo (modelo x cuantos): gente del juego=%d | propios: %s| copias: %s", mapa::Ambiente(), lista(mios).c_str(), lista(copias).c_str());
     }
+    std::vector<std::pair<juego::Actor, uint32_t>> cadaveres_;  // copias muertas: siguen en el suelo un rato
     void CambiarMundo(bool si) {
         if (si == conMundo_) return;
         conMundo_ = si;
@@ -481,6 +503,8 @@
         Nat(N::ENABLE_AMBIENT_SPAWNING, si ? 0 : ambiente_ < 0 ? (int)!undead_ : ambiente_);
         if (si) return (void)Nat(N::DESTROY_AMBIENT_ACTORS_IF_POSSIBLE);
         for (auto& c : gente_) c.Soltar();
+        for (auto& c : cadaveres_) if (juego::Valido(c.first)) Nat(N::DESTROY_ACTOR, c.first);
+        cadaveres_.clear();
         omitidos_.clear();
         juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
         if (juego::Valido(yo))
@@ -521,8 +545,17 @@
                 Golpe g{(uint16_t)c.id, 0, 0};
                 if (c.MeGolpea(yo, ahora, g)) red_.EnviarGolpe(g);
                 c.Tick(ahora, yo, miPos, undead_, true, Carro(c.Vehiculo()));
-                if (!c.Ultimo(ahora)) c.Soltar();
+                if (c.Ultimo(ahora)) continue;
+                if (juego::Actor a = c.DejarCuerpo()) cadaveres_.push_back({a, ahora});
+                c.Soltar();
             }
+        for (size_t i = 0; i < cadaveres_.size();) {
+            auto [a, t] = cadaveres_[i];
+            bool hay = juego::Valido(a);
+            if (hay && cadaveres_.size() <= 25 && ahora - t < 180000 && Len(juego::Pos(a) - miPos) < 120) { ++i; continue; }
+            if (hay) Nat(N::DESTROY_ACTOR, a);
+            cadaveres_.erase(cadaveres_.begin() + i);
+        }
         // Reunirse: en mision, o al acabar una escena, no te puedes quedar atras
         bool puede = mismo && !misionAnf_.cine && !misionAnf_.muerto && cine_ != 1 && control_ == 1 && !caido_;
         if (misionAnf_.activa && d > 120 && puede) {

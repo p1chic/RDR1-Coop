@@ -13,7 +13,7 @@ struct CtxNativa {  // lo que recibe un handler: resultado y argumentos de 8 byt
 using Handler = void (*)(CtxNativa*);
 
 namespace sonda {
-enum Que { TEXTO, ENTERO, MARCA };
+enum Que { TEXTO, ENTERO, MARCA, ZOMBI };
 struct Punto {
     const char* nombre;
     uint32_t rva;
@@ -33,6 +33,7 @@ inline Punto g_puntos[] = {
     {"cinematica", 0x294DE0, 5, {0x48, 0x89, 0x5C, 0x24, 0x08}, 0, TEXTO, nullptr},
     {"marca", 0x653B90, 5, {0x48, 0x89, 0x5C, 0x24, 0x10}, 0, MARCA, nullptr},
     {"mover marca", 0x653CD0, 7, {0x48, 0x8B, 0x41, 0x10, 0x4C, 0x8B, 0xC9}, 1, MARCA, nullptr},
+    {"convertir en zombi", 0x232770, 6, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20}, 0, ZOMBI, nullptr},
 };
 constexpr int NUM = sizeof g_puntos / sizeof *g_puntos;
 
@@ -50,6 +51,17 @@ struct Visto {  // lo ultimo que ha hecho la historia; lo consume el cooperativo
     char nombre[40]{}, clave[160]{};
 };
 inline Visto g_visto;
+// Los zombis corrientes de Undead Nightmare son vecinos normales a los que un guion convierte: su modelo no dice que lo sean.
+struct Zombi { int actor, tipo; };
+inline Zombi g_zombis[1024];
+inline unsigned g_nZombis = 0;
+inline int TipoZombi(int actor) {  // con que se convirtio, o -1
+    for (unsigned k = 0; k < g_nZombis && k < 1024; ++k) {
+        const Zombi& z = g_zombis[(g_nZombis - 1 - k) % 1024];
+        if (z.actor == actor) return z.tipo;
+    }
+    return -1;
+}
 inline bool g_propio = false;  // lo esta llamando el mod: no es la historia
 inline bool g_callar = false;  // invitado con el anfitrion en mision: mandan sus objetivos, no los de esta partida
 struct Propio {
@@ -103,6 +115,14 @@ inline void Marcar(int i, CtxNativa* c) {
 }
 inline void Entra(int i, CtxNativa* c) {
     Punto& p = g_puntos[i];
+    if (p.que == ZOMBI) {
+        int a = (int)c->args[0], t = (int)c->args[1];
+        if (TipoZombi(a) != t) {
+            g_zombis[g_nZombis++ % 1024] = {a, t};
+            if (g_nZombis <= 20) Log("SONDA zombi: actor %d convertido con %d", a, t);
+        }
+        return p.original(c);
+    }
     if (g_propio) return p.original(c);
     if (g_callar && (i == 3 || i == 4)) return;
     if (p.que == MARCA) return Marcar(i, c);

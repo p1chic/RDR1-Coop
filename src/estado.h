@@ -130,14 +130,14 @@ inline int Marcha(float v, bool montado) {
 
 // ---- Personajes del mundo compartido ----
 constexpr int MAX_GENTE = 42;  // cabe en un solo paquete de menos de 1200 bytes
-enum : uint8_t { G_DISPARA = 1, G_MUERTO = 2, G_HOSTIL = 4, G_MARCA = 8, G_CARRO = 16 };
+enum : uint8_t { G_DISPARA = 1, G_MUERTO = 2, G_HOSTIL = 4, G_MARCA = 8, G_CARRO = 16, G_COMBATE = 32, G_ZOMBI = 64 };
 #pragma pack(push, 1)
 struct GenteItem {
     uint16_t id;
     int16_t modelo, montura, arma;  // en un carro: caballo de tiro y cuantos lleva
     uint8_t bando, flags, blanco, rumbo;  // en un carro, blanco afina el rumbo
-    uint16_t vehiculo;
-    uint8_t asiento;
+    uint16_t vehiculo;  // con G_ZOMBI, con que se convirtio (un zombi no va sentado)
+    uint8_t asiento;    // 3 bits de asiento y 5 de variante (atuendo)
     Vec3 pos;
 };
 struct Gente {
@@ -186,7 +186,7 @@ inline bool GenteValida(const Gente& g, int bytes) {
         float v[] = {x.pos.x, x.pos.y, x.pos.z};
         for (float f : v)
             if (!std::isfinite(f) || fabsf(f) > 1e5f) return false;
-        if (!x.id || x.modelo < 0 || x.modelo >= 2000 || x.montura < -1 || x.montura >= 2000 || x.arma < -1 || x.arma >= 200 || x.asiento > 7 || (x.blanco > 3 && !(x.flags & G_CARRO))) return false;
+        if (!x.id || x.modelo < 0 || x.modelo >= 2000 || x.montura < -1 || x.montura >= 2000 || x.arma < -1 || x.arma >= 200 || ((x.flags & G_ZOMBI) && x.vehiculo >= 2000) || (x.blanco > 3 && !(x.flags & G_CARRO))) return false;
     }
     return true;
 }
@@ -196,8 +196,9 @@ inline Estado DeGente(const GenteItem& x, uint32_t ms, Vec3 blanco, bool undead)
     e.ms = ms;
     e.pos = x.pos;
     e.rumbo = (x.rumbo + (x.flags & G_CARRO ? x.blanco / 256.f : 0.f)) * 360.f / 256.f;
-    e.vehiculo = x.vehiculo;
-    e.asiento = x.asiento;
+    e.vehiculo = x.flags & G_ZOMBI ? 0 : x.vehiculo;
+    e.asiento = x.asiento & 7;
+    e.variante = x.asiento >> 3;
     e.modelo = x.modelo;
     e.montura = x.montura;
     e.arma = x.arma;
