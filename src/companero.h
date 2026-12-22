@@ -1,0 +1,343 @@
+// Un companero remoto: lo crea, lo mueve y lo borra en este juego.
+#pragma once
+#include "juego.h"
+#include "log.h"
+#include "personajes.h"
+#include <algorithm>
+#include <vector>
+
+class Companero {
+    Interpolador buf_;
+    juego::Actor actor_ = 0, caballo_ = 0;
+    int id_ = 0, modelo_ = -1, montura_ = -1, arma_ = -1;
+    uint32_t orden_ = 0, disparo_ = 0, espera_ = 0, tp_ = 0, amigo_ = 0;
+    bool quieto_ = false, tira_ = false, caido_ = false;
+    int hostil_ = 0, malo_ = -1;  // malo_: modelo que este juego no consigue cargar
+    uint32_t cargando_ = 0;
+    bool npc_ = false, vulnerable_ = false, muerto_ = false;
+    int marca_ = 0, blip_ = 0, sentado_ = 0, asiento_ = -1;
+    std::vector<juego::Actor> tiros_;
+    uint32_t letal_ = 0, muertoEn_ = 0;
+    Estado ult_{};
+    char nombre_[24]{}, nombreC_[24]{};
+
+public:
+    float error = 0, errorMax = 0;
+    unsigned saltos = 0;
+
+    static constexpr float VIDA = 5000;  // de sobra: solo sirve para medir los golpes
+    int id = 0, bando = 0;               // personaje del anfitrion (0 = hueco libre)
+    bool hostil = false, marcado = false, carro = false;
+    int tiro = 0;                        // carro: cuantos caballos lleva
+
+    void Id(int i) { id_ = i; }
+    void Personaje(int i) {
+        id = id_ = i;
+        npc_ = true;
+        buf_.retraso = 220;
+    }
+    void Soltar() {
+        Olvidar();
+        id = 0;
+        hostil = marcado = carro = false;
+        tiro = 0;
+    }
+    int Vehiculo() const { return ult_.vehiculo; }
+    int Asiento() const { return ult_.asiento; }
+    bool Montado() const { return montura_ >= 0; }
+    static inline bool fuego = false;  // fuego amigo en esta partida
+    void Vulnerable(bool si) {
+        if (si == vulnerable_) return;
+        vulnerable_ = si;
+        if (!actor_ || !juego::Valido(actor_)) return;
+        Nat(N::SET_ACTOR_INVULNERABILITY, actor_, (int)!si);
+        caido_ = false;
+        if (si) Resistir();
+    }
+    juego::Actor Cuerpo() const { return actor_; }
+    Vec3 Donde() const { return ult_.pos; }
+    bool Caido() const { return ult_.flags & F_CAIDO; }
+    const Estado* Ultimo(uint32_t ahora) const { return !buf_.Vacio() && (int32_t)(ahora - buf_.Ultimo()) < (npc_ ? 1500 : 3000) ? &ult_ : nullptr; }
+    // Dano que ha recibido aqui el cuerpo de un companero desde la ultima vez, y de quien
+    float Golpes(juego::Actor& autor) {
+        autor = 0;
+        if (!actor_ || !vulnerable_ || !juego::Valido(actor_)) return 0;
+        autor = Nat(N::GET_LAST_ATTACKER, actor_);
+        if (!Nat(N::IS_ACTOR_ALIVE, actor_)) {
+            Borrar();
+            return 1000;
+        }
+        float d = VIDA - Nat<float>(N::GET_ACTOR_HEALTH, actor_);
+        if (d < 0.5f) return 0;
+        Nat(N::SET_ACTOR_HEALTH, actor_, VIDA);
+        return Caido() ? 0 : d;
+    }
+    // Invitado: he herido o matado a la copia de un personaje?
+    bool MeGolpea(juego::Actor yo, uint32_t ahora, Golpe& g) {
+        if (!actor_ || muerto_ || carro || !juego::Valido(actor_)) return false;
+        bool vivo = Nat(N::IS_ACTOR_ALIVE, actor_) != 0;
+        if (letal_) {  // el anfitrion no lo da por muerto: se vuelve a crear
+            if ((int32_t)(ahora - letal_) > 2500) letal_ = 0, Borrar();
+            return false;
+        }
+        float d = vivo ? VIDA - Nat<float>(N::GET_ACTOR_HEALTH, actor_) : VIDA;
+        if (d < 0.5f) return false;
+        int a = Nat(N::GET_LAST_ATTACKER, actor_);
+        bool mio = a == yo || (a > 0 && Nat(N::IS_ACTOR_MOUNTED, yo) && a == Nat(N::GET_MOUNT, yo));
+        if (vivo) Nat(N::SET_ACTOR_HEALTH, actor_, VIDA);
+        else letal_ = ahora | 1;
+        g.dano = d;
+        g.letal = !vivo;
+        return mio;
+    }
+    bool Es(juego::Actor a) const { return a && (a == actor_ || a == caballo_ || std::find(tiros_.begin(), tiros_.end(), a) != tiros_.end()); }
+    bool Vivo() const { return actor_ != 0; }
+    void Recibir(const Estado& e, uint32_t ahora) {
+        buf_.Push(e, ahora);
+        ult_ = buf_.Final();
+    }
+    void Olvidar() {
+        Borrar();
+        buf_.Reset();
+        ult_ = {};
+        malo_ = -1;
+        cargando_ = 0;
+    }
+    void Borrar() {
+        if (juego::Valido(actor_)) Nat(N::DESTROY_ACTOR, actor_);
+        if (juego::Valido(caballo_)) Nat(N::DESTROY_ACTOR, caballo_);
+        for (auto t : tiros_) if (juego::Valido(t)) Nat(N::DESTROY_ACTOR, t);
+        tiros_.clear();
+        if (blip_ > 0 && Nat(N::IS_BLIP_VALID, blip_)) Nat(N::REMOVE_BLIP, blip_);
+        blip_ = marca_ = sentado_ = 0;
+        asiento_ = -1;
+        actor_ = caballo_ = 0;
+        arma_ = montura_ = -1;
+        muerto_ = false;
+        letal_ = 0;
+    }
+
+    // enCarro: el carro de este juego en el que debe ir sentado, o 0
+    void Tick(uint32_t ahora, juego::Actor yo, Vec3 miPos, bool undead, bool puedeCrear, juego::Actor enCarro = 0) {
+        Muestra m;
+        if (!buf_.Leer(ahora, m)) return;
+        bool lejos = Len(m.e.pos - miPos) > (actor_ ? 170.f : 140.f);
+        bool otroModo = !!(m.e.flags & F_UNDEAD) != undead;
+        if (npc_ && (ult_.flags & F_MUERTO) && actor_ && juego::Valido(actor_)) return Morir(ahora);
+        if (!Ultimo(ahora) || lejos || otroModo || (m.e.flags & F_MUERTO)) {
+            if (actor_) Borrar();
+            return;
+        }
+        if (letal_) return;
+        if (actor_ && !juego::Valido(actor_)) actor_ = 0;  // el juego lo quito (carga, limpieza)
+        if (!npc_ && m.e.modelo == malo_) m.e.modelo = MODELO_SEGURO;
+        if (actor_ && (m.e.modelo != modelo_)) Borrar();
+        if (!actor_ && (!puedeCrear || !CrearActor(m.e, ahora, yo))) return;
+        juego::Usar(modelo_);
+        if (montura_ >= 0) juego::Usar(montura_);
+        if (carro) return Rodar(m, ahora);
+        if (sentado_ && (enCarro != sentado_ || m.e.asiento != asiento_ || !juego::Valido(sentado_))) return Borrar();  // se baja: vuelve a crearse de pie
+        Montura(m.e, ahora);
+        Arma(m.e);
+        Amistad(yo, ahora);
+        if (npc_) Senyalar();
+        if (enCarro && !sentado_) {
+            Nat(N::TASK_CLEAR, actor_);
+            Nat(N::SET_ACTOR_IN_VEHICLE, actor_, enCarro, (int)m.e.asiento);
+            sentado_ = enCarro;
+            asiento_ = m.e.asiento;
+        }
+        if (sentado_) return;
+        Mover(m, ahora, miPos);
+    }
+
+private:
+    // Relacion entre personajes en RDR.exe: 1 amistosa, 2 neutral, 3 hostil, 4 enemiga.
+    static constexpr int AMISTOSO = 1;
+    void HacerAmigo(juego::Actor yo) {
+        Nat(N::MEMORY_CLEAR_ALL, actor_);  // olvida amenazas y golpes
+        Nat(N::MEMORY_ATTACK_ON_SIGHT, actor_, 0);
+        Nat(N::MEMORY_CONSIDER_AS, actor_, yo, AMISTOSO);
+    }
+    void Morir(uint32_t ahora) {  // el cadaver se queda: se puede registrar
+        if (muerto_) return;
+        muerto_ = true;
+        muertoEn_ = ahora;
+        Senyalar();
+        if (Nat(N::IS_ACTOR_ALIVE, actor_)) Nat(N::KILL_ACTOR, actor_);
+    }
+    void PermitirTiro(bool si) {
+        if (si != tira_) Nat(N::MEMORY_ALLOW_SHOOTING, actor_, (int)(tira_ = si));
+    }
+    void Amistad(juego::Actor yo, uint32_t ahora) {
+        if (ahora - disparo_ > 450) PermitirTiro(false);  // solo dispara cuando dispara su jugador
+        if (npc_) return;
+        if (vulnerable_ && Caido() != caido_) Nat(N::SET_ACTOR_INVULNERABILITY, actor_, (int)(caido_ = Caido()));
+        if (ahora - amigo_ < 250) return;
+        amigo_ = ahora;
+        if (!Nat(N::AI_IS_HOSTILE_OR_ENEMY, actor_, yo)) return;
+        if (++hostil_ <= 5 || hostil_ % 100 == 0) Log("companero %d: te veia como enemigo; corregido (%d veces)", id_, hostil_);
+        HacerAmigo(yo);
+        Nat(N::TASK_CLEAR, actor_);
+        orden_ = 0;
+        quieto_ = false;
+    }
+    bool CrearActor(const Estado& e, uint32_t ahora, juego::Actor yo) {
+        if ((int32_t)(ahora - espera_) < 0) return false;
+        if (!juego::Cargado(e.modelo)) {
+            if (!cargando_) cargando_ = ahora | 1;
+            if (!npc_ && (int32_t)(ahora - cargando_) > 6000 && e.modelo != MODELO_SEGURO) {
+                Log("companero %d: el modelo %d no carga; se usa el %d", id_, e.modelo, MODELO_SEGURO);
+                malo_ = e.modelo;
+                cargando_ = 0;
+            }
+            return false;
+        }
+        cargando_ = 0;
+        snprintf(nombre_, sizeof nombre_, npc_ ? "coop_g%d" : "coop_j%d", id_);
+        if (!npc_) Log("companero %d: creando modelo %d en (%.1f, %.1f, %.1f)", id_, e.modelo, e.pos.x, e.pos.y, e.pos.z);
+        actor_ = juego::Crear(e.modelo, nombre_, e.pos, e.rumbo);
+        if (!actor_) {
+            espera_ = ahora + 5000;
+            Log("companero %d: el juego no creo el modelo %d", id_, e.modelo);
+            return false;
+        }
+        modelo_ = e.modelo;
+        quieto_ = caido_ = false;
+        if (npc_) return CrearPersonaje();
+        int mio = Nat(N::GET_ACTOR_FACTION, yo);
+        Nat(N::SET_ACTOR_FACTION, actor_, mio);
+        Nat(N::SET_FACTION_TO_FACTION_DAMAGE_SCALE_FACTOR, mio, mio, fuego ? 1.f : 0.f);
+        int antes = Nat(N::GET_FACTIONS_STATUS, mio, mio);
+        Nat(N::SET_FACTIONS_STATUS_TWO_WAY, mio, mio, AMISTOSO);
+        HacerAmigo(yo);
+        Nat(N::AI_DISABLE_PERCEPTION, actor_);  // no decide nada solo: lo mueve su jugador
+        tira_ = true;
+        PermitirTiro(false);
+        hostil_ = 0;
+        amigo_ = 0;
+        if (vulnerable_) Resistir();
+        else Nat(N::SET_ACTOR_INVULNERABILITY, actor_, 1);  // el dano lo decide el anfitrion
+        Nat(N::TASK_CLEAR, actor_);
+        Nat(N::ADD_BLIP_FOR_ACTOR, actor_, 1, 0.f, 1, 0);
+        Log("companero %d: creado, actor=%d modelo=%d bando=%d relacion=%d", id_, actor_, modelo_, mio, antes);
+        return true;
+    }
+
+    void Resistir() {
+        Nat(N::SET_ACTOR_MAX_HEALTH, actor_, VIDA);
+        Nat(N::SET_ACTOR_HEALTH, actor_, VIDA);
+    }
+    void Senyalar() {  // punto en el mapa: rojo enemigo, dorado si lo marca la mision
+        int q = muerto_ ? 0 : hostil ? 1 : marcado ? 2 : 0;
+        if (q == marca_) return;
+        if (blip_ > 0 && Nat(N::IS_BLIP_VALID, blip_)) Nat(N::REMOVE_BLIP, blip_);
+        marca_ = q;
+        blip_ = q ? Nat(N::ADD_BLIP_FOR_ACTOR, actor_, 1, 0.f, 1, 0) : 0;
+        if (blip_ > 0) Nat(N::SET_BLIP_COLOR, blip_, q == 1 ? 0.85f : 0.95f, q == 1 ? 0.1f : 0.75f, q == 1 ? 0.08f : 0.2f, 1.f);
+    }
+    // Un carro no tiene quien lo conduzca aqui: se lleva a su sitio en cada fotograma
+    void Rodar(const Muestra& m, uint32_t ahora) {
+        if (tiro > 0 && tiros_.empty() && m.e.montura >= 0 && juego::Cargado(m.e.montura) && Nat(N::GET_NUM_DRAFTED_ACTORS, actor_) == 0) {
+            int n = (std::min)({tiro, Nat(N::GET_NUM_DRAFT_POSITIONS, actor_), 6});
+            for (int i = 0; i < n; ++i) {
+                static char nombres[128][16];
+                static int k = 0;
+                char* t = nombres[k++ % 128];
+                snprintf(t, 16, "coop_t%d", k);
+                juego::Actor c = juego::Crear(m.e.montura, t, m.e.pos, m.e.rumbo);
+                if (!c) break;
+                Nat(N::SET_ACTOR_INVULNERABILITY, c, 1);
+                Nat(N::ATTACH_DRAFT_TO_VEHICLE, c, actor_, i, 1);
+                tiros_.push_back(c);
+            }
+            if (tiros_.empty()) tiro = 0;
+        }
+        error = Len(m.e.pos - juego::Pos(actor_));
+        if (error > 0.05f || fabsf(DifAngulo(m.e.rumbo, Nat<float>(N::GET_HEADING, actor_))) > 0.5f) juego::Teleportar(actor_, m.e.pos, m.e.rumbo);
+        orden_ = ahora;
+    }
+    bool CrearPersonaje() {
+        if (carro) {
+            Nat(N::SET_ACTOR_INVULNERABILITY, actor_, 1);
+            return true;
+        }
+        Nat(N::SET_ACTOR_FACTION, actor_, bando);
+        Nat(N::MEMORY_CLEAR_ALL, actor_);
+        Nat(N::AI_DISABLE_PERCEPTION, actor_);
+        tira_ = true;
+        PermitirTiro(false);
+        Resistir();
+        Nat(N::TASK_CLEAR, actor_);
+        return true;
+    }
+
+    void Montura(const Estado& e, uint32_t) {
+        int quiere = e.flags & F_MONTADO ? e.montura : -1;
+        if (caballo_ && !juego::Valido(caballo_)) caballo_ = 0, montura_ = -1;
+        if (quiere == montura_) return;
+        if (montura_ >= 0) {
+            Nat(N::ACTOR_DISMOUNT_NOW, actor_);
+            if (juego::Valido(caballo_)) Nat(N::DESTROY_ACTOR, caballo_);
+            caballo_ = 0;
+            montura_ = -1;
+        }
+        if (quiere < 0 || !juego::Cargado(quiere)) return;
+        snprintf(nombreC_, sizeof nombreC_, "coop_c%d", id_);
+        caballo_ = juego::Crear(quiere, nombreC_, e.pos, e.rumbo);
+        if (!caballo_) return;
+        Nat(N::SET_ACTOR_INVULNERABILITY, caballo_, 1);
+        Nat(N::ACTOR_MOUNT_ACTOR, actor_, caballo_);
+        montura_ = quiere;
+        Log("companero %d: montado en %d", id_, quiere);
+    }
+
+    void Arma(const Estado& e) {
+        if (e.arma == arma_ || e.arma < 0) return;
+        arma_ = e.arma;
+        Nat(N::GIVE_WEAPON_TO_ACTOR, actor_, arma_, 999.f, 1, 1);
+    }
+
+    void Mover(const Muestra& m, uint32_t ahora, Vec3 miPos) {
+        bool montado = montura_ >= 0 && caballo_;
+        Vec3 p = juego::Pos(actor_);
+        Vec3 d = m.e.pos - p;
+        float plano = sqrtf(d.x * d.x + d.z * d.z), v = Len(m.vel);
+        error = Len(d);
+        if (error > errorMax) errorMax = error;
+        if (error > (montado ? 12.f : 6.f) + v * 0.5f && ahora - tp_ > 1000) {
+            juego::Teleportar(montado ? caballo_ : actor_, m.e.pos, m.e.rumbo);
+            tp_ = ahora;
+            ++saltos;
+            orden_ = 0;
+            quieto_ = false;
+            return;
+        }
+        float l = Len(m.e.mira);
+        Vec3 mira = l < 0.5f ? Vec3{} : m.e.mira * (1 / l), blanco = m.e.pos + mira * 40.f;
+        Vec3 dir = blanco - p;  // la bala sale de donde esta el actor, no de donde deberia estar
+        if ((m.e.flags & F_DISPARA) && l >= 0.5f && (npc_ || !EnLineaDeTiro(p, dir * (1 / (Len(dir) + 0.001f)), miPos))) {
+            if (ahora - disparo_ < 300) return;
+            disparo_ = ahora;
+            PermitirTiro(true);
+            juego::DispararA(actor_, blanco + Vec3{0, 1.5f, 0}, 0.4f);
+            quieto_ = false;
+            return;
+        }
+        if (ahora - disparo_ < 450) return;  // que termine el gesto
+        if (v < 0.3f && plano < 0.8f) {
+            if (!quieto_) {
+                Nat(N::TASK_STAND_STILL, actor_, -1.f, 0, 0);
+                quieto_ = true;
+            }
+            if (!montado && fabsf(DifAngulo(m.e.rumbo, Nat<float>(N::GET_HEADING, actor_))) > 12)
+                Nat(N::SET_ACTOR_HEADING, actor_, m.e.rumbo, 1);
+            return;
+        }
+        if (orden_ && ahora - orden_ < 150) return;
+        orden_ = ahora;
+        quieto_ = false;
+        // apunta por delante para que no frene al llegar; la velocidad extra recupera el retraso
+        juego::IrA(actor_, m.e.pos + m.vel * 0.7f, Marcha(v + plano * 0.6f, montado));
+    }
+};

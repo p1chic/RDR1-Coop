@@ -1,0 +1,41 @@
+RDR1-Coop {VERSION}
+Cooperativo para Red Dead Redemption (PC, Steam), hasta 4 jugadores.
+Version de prueba: puede fallar. Haz antes una copia de tus partidas guardadas.
+
+INSTALAR
+1. Descarga ScriptHookRDR de su pagina oficial (su autor no permite incluirlo aqui):
+   https://www.nexusmods.com/reddeadredemption/mods/164
+   Copia ScriptHookRDR.dll y dinput8.dll en la carpeta del juego, donde esta RDR.exe.
+2. Copia RDR1Coop.asi y RDR1Coop.ini en esa misma carpeta.
+   Para abrirla: Steam > clic derecho en el juego > Administrar > Ver archivos locales.
+   Si ya tenias una version anterior, basta con cambiar RDR1Coop.asi.
+
+JUGAR
+1. Todos con esta misma version y en el mismo modo (historia o Undead Nightmare).
+2. Abrid el juego desde Steam y cargad una partida.
+3. Pulsa F7 (o L3 + R3 en el mando) para crear una partida, buscar una o invitar.
+4. Las misiones las empieza quien crea la partida. Los demas, sin mision propia en marcha.
+5. En el menu puedes elegir personaje e idioma. El fuego amigo lo decide quien crea la partida.
+
+SI ALGO VA MAL
+- Los ajustes estan en RDR1Coop.ini (por ejemplo, carros=0 si los carros dan saltos).
+- Guarda el archivo RDR1Coop.log de la carpeta del juego: ahi queda lo que ha pasado.
+
+INTERNET
+El mod usa Steam y Discord. Al arrancar pregunta a GitHub si hay una version nueva; solo avisa,
+no descarga nada. Para que no pregunte: repositorio=no en RDR1Coop.ini.
+
+QUITAR
+Borra RDR1Coop.asi, RDR1Coop.ini y RDR1Coop.log. Si no usas otros mods, tambien
+ScriptHookRDR.dll y dinput8.dll.
+
+----------------------------------------------------------------------------------------------
+ENGLISH
+Co-op for Red Dead Redemption (PC, Steam), up to 4 players. Test version: back up your saves.
+1. Get ScriptHookRDR from its official page (link above) and copy ScriptHookRDR.dll and
+   dinput8.dll next to RDR.exe.
+2. Copy RDR1Coop.asi and RDR1Coop.ini to the same folder.
+3. Start the game from Steam, load a save and press F7 (or L3 + R3). Everyone needs the same
+   version and the same mode (story or Undead Nightmare). The host starts the missions.
+The menu follows your Windows language; you can change it in the menu.
+On startup the mod asks GitHub for the latest version. It only tells you, it downloads nothing.

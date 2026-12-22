@@ -1,0 +1,318 @@
+// RDR1-Coop: salas por Steam, de dos a cuatro jugadores en el mundo libre y sonda de misiones.
+#include "red.h"
+#include "sala.h"
+#include "textos.h"
+#include "menu.h"
+#include "discord.h"
+#include "companero.h"
+#include "sonda.h"
+#include "deadeye.h"
+#include "actualizar.h"
+#include <cwchar>
+#include <map>
+#include <memory>
+
+#define COOP_VERSION "0.6.0"
+
+struct Config {
+    char modo[16], ip[64], clave[64], nombre[33], discord[32];
+    int tecla, puerto, modelo, fantasmas, retraso, sonda, enemigos, limpiar, nombres, carros, mando, fuego, deadeye, raton;
+    char idioma[8], repo[128];
+    char ruta[MAX_PATH];
+} g_cfg;
+
+static void LeerConfig(HMODULE self) {
+    char p[MAX_PATH];
+    GetModuleFileNameA(self, p, MAX_PATH);
+    char* s = strrchr(p, '\\');
+    if (!s || s - p > MAX_PATH - 20) return;
+    strcpy_s(s + 1, MAX_PATH - (s + 1 - p), "RDR1Coop.ini");
+    strcpy_s(g_cfg.ruta, p);
+    auto t = [&](const char* k, const char* d, char* o, int n) { GetPrivateProfileStringA("coop", k, d, o, n, p); };
+    auto i = [&](const char* k, int d, int a, int b) {
+        int v = (int)GetPrivateProfileIntA("coop", k, d, p);
+        return v < a ? a : v > b ? b : v;
+    };
+    t("modo", "menu", g_cfg.modo, sizeof g_cfg.modo);
+    t("ip", "127.0.0.1", g_cfg.ip, sizeof g_cfg.ip);
+    t("clave", "", g_cfg.clave, sizeof g_cfg.clave);
+    t("nombre", "Forastero", g_cfg.nombre, sizeof g_cfg.nombre);
+    t("discord_id", "", g_cfg.discord, sizeof g_cfg.discord);
+    g_cfg.tecla = i("tecla_menu", VK_F7, 1, 254);
+    g_cfg.puerto = i("puerto", 27910, 1024, 65535);
+    g_cfg.modelo = i("modelo", 547, 0, 1999);
+    g_cfg.fantasmas = i("fantasmas", 1, 1, MAX_JUGADORES - 1);
+    g_cfg.retraso = i("retraso", 3000, 500, 20000);
+    g_cfg.sonda = i("sonda", 1, 0, 1);
+    g_cfg.enemigos = i("enemigos_por_jugador", 100, 0, 200);
+    g_cfg.fuego = i("fuego_amigo", 0, 0, 1);
+    g_cfg.deadeye = i("dead_eye_sin_lenta", 1, 0, 1);
+    t("idioma", "auto", g_cfg.idioma, sizeof g_cfg.idioma);
+    t("repositorio", "", g_cfg.repo, sizeof g_cfg.repo);
+    g_cfg.raton = i("raton", 1, 0, 1);
+    g_idioma = BuscarIdioma(g_cfg.idioma);
+    g_cfg.nombres = i("nombres", 1, 0, 1);
+    g_cfg.carros = i("carros", 1, 0, 1);
+    g_cfg.mando = i("mando", 1, 0, 1);
+    g_cfg.limpiar = i("limpiar_mundo", 1, 0, 1);
+}
+
+struct Fantasmas {  // repite tus movimientos con retraso: prueba con un solo PC
+    static constexpr int N = 512;
+    Estado e[N];
+    unsigned w = 0, r[MAX_JUGADORES]{};
+};
+
+static Pantalla g_pantalla;
+
+class Coop : Red::Eventos {
+    Red red_;
+    Companero comp_[MAX_JUGADORES];
+    Fantasmas fan_;
+    bool fantasma_ = false, enRed_ = false, undead_ = false, mundoPend_ = false;
+    bool reinicio_ = false, vivo_ = true;
+    float vida_ = 0;
+    Vec3 antes_{};
+    int control_ = -1, cine_ = -1, climaEnviado_ = -1, fuegoEnviado_ = -1;
+    uint32_t envio_ = 0, envioMundo_ = 0, info_ = 0, aplicado_ = 0;
+    Mundo mundo_{};
+    Sala sala_;
+    Menu menu_;
+    Discord discord_;
+    DeadEye deadeye_;
+    Actualizar actualizar_;
+    bool avisoVersion_ = false;
+    bool hayMenu_ = false, salaRed_ = false, bloqueado_ = false, avisoModo_ = false;
+    std::string claveSala_, nombreSala_;
+    int tipoSala_ = SALA_PUBLICA, maxSala_ = MAX_JUGADORES;
+    std::vector<SteamID> invitados_;
+    SteamID pendiente_ = 0;
+
+    void AlEstado(int j, const Estado& e) override { comp_[j].Recibir(e, GetTickCount()); }
+    void AlMundo(const Mundo& m) override {
+        mundo_ = m;
+        mundoPend_ = true;
+    }
+    void AlSalir(int j) override {
+        comp_[j].Olvidar();
+        if (!red_.nombres[j].empty()) menu_.Aviso(F("{} se ha ido", red_.nombres[j]));
+    }
+    void AlEntrar(int j) override { climaEnviado_ = -1, menu_.Aviso(F("{} se ha unido", red_.nombres[j])); }
+
+public:
+    void Iniciar() {
+        for (int i = 0; i < MAX_JUGADORES; ++i) comp_[i].Id(i);
+        fantasma_ = !_stricmp(g_cfg.modo, "fantasma");
+        bool anf = !_stricmp(g_cfg.modo, "anfitrion"), inv = !_stricmp(g_cfg.modo, "invitado");
+        if ((anf || inv) && !*g_cfg.clave) Log("ERROR: falta 'clave' en RDR1Coop.ini; no se abre la red");
+        else if (anf || inv) enRed_ = red_.Abrir(anf, g_cfg.ip, (uint16_t)g_cfg.puerto, HashClave(g_cfg.clave), g_cfg.nombre);
+        Log("modo %s", g_cfg.modo);
+        hayMenu_ = !fantasma_ && !anf && !inv && g_pantalla.Iniciar(GetModuleHandleW(L"ScriptHookRDR.dll"), g_cfg.tecla);
+        menu_.raton = g_cfg.raton;
+        if (hayMenu_) actualizar_.Iniciar(g_cfg.repo, COOP_VERSION);
+        if (hayMenu_ && g_cfg.mando) g_pantalla.IniciarMando();
+        if (hayMenu_) discord_.Iniciar(g_cfg.discord, [this](uint64_t s) { sala_.Pedir(s, "Discord"); });
+    }
+
+    void Reiniciar() { reinicio_ = true; }  // el juego recargo la partida
+
+    void Tick() {
+        uint32_t ahora = GetTickCount();
+        if (reinicio_) {
+            reinicio_ = false;
+            Limpiar();
+        }
+        if (hayMenu_) Sesion();
+        if (enRed_) red_.Tick(ahora, *this);
+        Bloquear(menu_.Abierto() || caido_);
+        if (salaRed_ && !red_.Abierta()) FinRed();
+        juego::Actor yo = Nat(N::GET_PLAYER_ACTOR, -1);
+        if (!juego::Valido(yo)) return;
+        deadeye_.Tick(g_cfg.deadeye && enRed_ && Jugadores() > 1, ahora);
+        Vigilar();
+        if (ahora - envio_ >= 50) {
+            envio_ = ahora;
+            Estado e;
+            if (juego::LeerLocal(yo, SoloUndead(g_cfg.modelo) && !undead_ ? MODELO_SEGURO : g_cfg.modelo, ahora, e)) {
+                undead_ = e.flags & F_UNDEAD;
+                if (caido_) e.flags |= F_CAIDO;
+                if (enRed_ && red_.Conectado()) MiCarro(yo, e);
+                if (fantasma_ && Len(e.pos - antes_) > 15) Limpiar();  // reaparicion: no repetir lo de antes
+                antes_ = e.pos;
+                VigilarVida(yo, e);
+                if (enRed_) red_.EnviarEstado(e);
+                if (fantasma_) fan_.e[fan_.w++ % Fantasmas::N] = e;
+            }
+        }
+        if (fantasma_) MoverFantasmas(ahora);
+        if (enRed_) SincronizarMundo(ahora);
+        Vec3 p = juego::Pos(yo);
+        int n = 0;
+        if (enRed_ && red_.Conectado()) {
+            AplicarFuego(yo);
+            if (red_.Anfitrion()) CaidaAnfitrion(ahora), MundoAnfitrion(ahora, yo, p), MisionAnfitrion(ahora);
+            else MundoInvitado(ahora, yo, p);
+            AyudarCaidos(ahora, p);
+        } else MisionAnfitrion(ahora);  // en solitario, para el estado de Discord
+        for (auto& c : comp_) {
+            c.Vulnerable(enRed_ && (red_.Anfitrion() || Fuego()));
+            c.Tick(ahora, yo, p, undead_, control_ == 1 || bloqueado_, Carro(c.Vehiculo()));
+            n += c.Vivo();
+        }
+        if (ahora - info_ >= 5000) {
+            info_ = ahora;
+            juego::SoltarModelos();
+            Log("estado: pos=(%.1f, %.1f, %.1f) undead=%d companeros=%d", p.x, p.y, p.z, undead_, n);
+            int g = 0;
+            for (auto& c : gente_) g += c.Vivo();
+            if (enRed_) Log("  mundo: propios=%d refuerzos=%u bajas_ajenas=%u copias=%d quitados=%u", (int)seres_.size(), refuerzos_, bajas_, g, quitados_);
+            for (int i = 0; i < MAX_JUGADORES; ++i)
+                if (comp_[i].Vivo()) {
+                    Log("  companero %d: error=%.2f max=%.2f saltos=%u", i, comp_[i].error, comp_[i].errorMax, comp_[i].saltos);
+                    comp_[i].errorMax = 0;
+                }
+        }
+    }
+
+private:
+#include "sesion.inl"
+#include "mundo.inl"
+    void Limpiar() {
+        for (auto& c : comp_) c.Olvidar();
+        for (auto& c : gente_) c.Soltar();
+        blips_.clear();
+        puestas_ = {};
+        seres_.clear();  // el juego ya se los ha llevado con la recarga
+        conMundo_ = caido_ = false;
+        for (auto& r : fan_.r) r = fan_.w;
+    }
+    void VigilarVida(juego::Actor yo, const Estado& e) {
+        bool vivo = !(e.flags & F_MUERTO);
+        if (e.vida < vida_ || (vivo_ && !vivo)) {
+            int a = Nat(N::GET_LAST_ATTACKER, yo), quien = -1;
+            for (int i = 0; i < MAX_JUGADORES; ++i)
+                if (comp_[i].Es(a)) quien = i;
+            if (quien >= 0 || !vivo) Log("%s: vida %.0f -> %.0f, atacante=%d companero=%d", vivo ? "herido" : "MUERTO", vida_, e.vida, a, quien);
+            if (quien >= 0 && vivo && Fuego()) {  // el tiro de verdad lo cuenta el juego de quien dispara
+                Nat(N::SET_ACTOR_HEALTH, yo, vida_);
+                return;
+            }
+        }
+        vida_ = e.vida;
+        vivo_ = vivo;
+    }
+    void MoverFantasmas(uint32_t ahora) {
+        for (int g = 1; g <= g_cfg.fantasmas; ++g) {
+            unsigned& r = fan_.r[g];
+            if (fan_.w - r > Fantasmas::N) r = fan_.w - Fantasmas::N;
+            uint32_t ret = (uint32_t)(g_cfg.retraso * g);
+            while (r != fan_.w && ahora - fan_.e[r % Fantasmas::N].ms >= ret) {
+                Estado e = fan_.e[r++ % Fantasmas::N];
+                e.ms += ret;
+                static const Vec3 lado[] = {{}, {2.5f, 0, 0}, {-2.5f, 0, 0}, {0, 0, 2.5f}};
+                e.pos = e.pos + lado[g];  // a un lado: si no, te empujan al pararte
+                comp_[g].Recibir(e, ahora);
+            }
+        }
+    }
+    void SincronizarMundo(uint32_t ahora) {
+        if (red_.Anfitrion()) {
+            int clima = Nat(N::GET_WEATHER);
+            if (ahora - envioMundo_ < 5000 && clima == climaEnviado_ && (int)fuego_ == fuegoEnviado_) return;
+            envioMundo_ = ahora;
+            climaEnviado_ = clima;
+            fuegoEnviado_ = fuego_;
+            red_.EnviarMundo({Nat(N::GET_TIME_OF_DAY), clima, (uint8_t)undead_, (uint8_t)fuego_});
+        } else if (mundoPend_ && ahora - aplicado_ >= 2000) {
+            mundoPend_ = false;
+            aplicado_ = ahora;
+            if (!!mundo_.undead != undead_) return;  // cada uno en un modo distinto
+            if (HoraDistinta(Nat(N::GET_TIME_OF_DAY), mundo_.hora)) Nat(N::SET_TIME_OF_DAY, mundo_.hora);
+            if (mundo_.clima >= 0 && mundo_.clima < 32 && Nat(N::GET_WEATHER) != mundo_.clima)
+                Nat(N::SET_WEATHER, mundo_.clima, TRANSICION_CLIMA);
+        }
+    }
+    void Vigilar() {
+        int c = Nat(N::IS_PLAYER_CONTROLLABLE, 0) != 0, k = Nat(N::CUTSCENE_MANAGER_IS_CUTSCENE_PLAYING) != 0;
+        if (c != control_) Log("SONDA control del jugador: %d", control_ = c);
+        if (k != cine_) Log("SONDA cinematica en marcha: %d", cine_ = k);
+    }
+};
+
+static DWORD TickSeguro(Coop* c) {
+    __try {
+        c->Tick();
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+static void ScriptLoop() {
+    static bool sonda = false;
+    static std::unique_ptr<Coop> coop;  // si el juego reinicia el script, se conserva
+    Log("script en marcha (hilo %lu)", GetCurrentThreadId());
+    if (g_cfg.sonda && !sonda) {
+        sonda = true;
+        sonda::Arrancar();
+    }
+    if (!coop) {
+        coop = std::make_unique<Coop>();
+        coop->Iniciar();
+    } else
+        coop->Reiniciar();
+    int fallos = 0;
+    for (;;) {
+        if (fallos < 3)
+            if (DWORD e = TickSeguro(coop.get())) {
+                Log("ERROR: excepcion 0x%08lX en el juego%s", e, ++fallos == 3 ? "; cooperativo apagado" : "");
+            }
+        pWait(0);
+    }
+}
+
+template <class T>
+static bool Resolve(HMODULE m, const char* name, T& out) {
+    out = reinterpret_cast<T>(GetProcAddress(m, name));
+    if (!out) Log("ERROR: ScriptHookRDR no exporta %s", name);
+    return out != nullptr;
+}
+
+static void Start(HMODULE self) {
+    GetModuleFileNameW(self, g_log, MAX_PATH);
+    wchar_t* slash = wcsrchr(g_log, L'\\');
+    if (!slash || slash - g_log > MAX_PATH - 20) return;
+    wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - g_log), L"RDR1Coop.log");
+    Log("==== RDR1-Coop " COOP_VERSION " (pid %lu)", GetCurrentProcessId());
+    LeerConfig(self);
+    HMODULE sh = GetModuleHandleW(L"ScriptHookRDR.dll");
+    if (!sh) sh = LoadLibraryW(L"ScriptHookRDR.dll");
+    if (!sh) return Log("ERROR: no se pudo cargar ScriptHookRDR.dll (%lu)", GetLastError());
+    bool ok = Resolve(sh, "?scriptRegister@@YAXPEAUHINSTANCE__@@P6AXXZ@Z", pRegister);
+    ok &= Resolve(sh, "?scriptWait@@YAXK@Z", pWait);
+    ok &= Resolve(sh, "?nativeInit@@YAX_K@Z", pInit);
+    ok &= Resolve(sh, "?nativePush64@@YAX_K@Z", pPush);
+    ok &= Resolve(sh, "?nativeCall@@YAPEA_KXZ", pCall);
+    if (!ok) return;
+    Resolve(sh, "?worldGetAllActors@@YAHPEAHH@Z", pTodos);
+    pRegister(self, ScriptLoop);
+    Log("script registrado; carga una partida para que empiece");
+}
+
+// Solo para las pruebas: como si la historia lanzara un script o un objetivo. El juego no la llama.
+extern "C" __declspec(dllexport) void PruebaSonda(int que, const char* t, uint64_t* r) {
+    if (GetModuleHandleW(L"RDR.exe")) return;
+    uint64_t a[8] = {(uint64_t)t, 0x40A00000, 0, 1, 0, 0, 0, 0};
+    if (que == 8) a[0] = 42, a[1] = (uint64_t)t;
+    CtxNativa c{r, 8, a};
+    sonda::g_puntos[que].original = [](CtxNativa* x) { *x->ret = 42; };
+    sonda::Entra(que, &c);
+}
+
+BOOL APIENTRY DllMain(HMODULE self, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(self);
+        Start(self);
+    }
+    return TRUE;
+}

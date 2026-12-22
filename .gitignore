@@ -1,0 +1,19 @@
+# Nunca se suben: archivos de terceros o del juego, partidas, registros y restos de compilar
+scripthook/
+referencia/
+partidas/
+registros/
+obj/
+salida/
+pruebas/tmp/
+*.zip
+*.asi
+*.pdb
+*.dll
+*.log
+# usan arte del juego de fondo
+vista-previa-*.png
+# notas de trabajo
+MODLOG.md
+PLAN.md
+__pycache__/
