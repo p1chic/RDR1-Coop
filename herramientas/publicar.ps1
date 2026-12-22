@@ -16,7 +16,7 @@ if (-not $puesto -and -not $SinAbrir) {
   Read-Host 'Pulsa Intro cuando este creado' | Out-Null
 }
 if ($puesto -ne $Repo) { [IO.File]::WriteAllText($h, $txt.Replace("#define REPOSITORIO `"$puesto`"", "#define REPOSITORIO `"$Repo`"")) }
-Orden { cmd /c compilar.bat }
+Orden { cmd /c .\compilar.bat }
 $zip = & "$PSScriptRoot\empaquetar.ps1"; $v = $zip -replace '^RDR1-Coop-|\.zip$', ''
 if (-not $Origen) { $Origen = "https://github.com/$Repo.git" }
 if (git remote) { Orden { git remote set-url origin $Origen } } else { Orden { git remote add origin $Origen } }
